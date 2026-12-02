@@ -3674,7 +3674,9 @@ namespace {endPoint.Settings.Namespace}
     .Where(static x => x.Location == null && !x.IsMultiPartFormDataFilename)
     .Select(x =>
 {
-    if (x.Location == null && RequiresMultipartUnionExpansion(x.Type))
+    if (x.Location == null && (RequiresMultipartUnionExpansion(x.Type) ||
+        (!x.Type.IsBinary && !x.Type.IsArray && !x.Type.IsEnum &&
+         (x.Type.Properties.Length > 0 || !string.IsNullOrWhiteSpace(x.ContentType)))))
     {
         return GenerateMultipartParameterContent(endPoint, x, multipartStreamRequest);
     }

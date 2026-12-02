@@ -123,6 +123,7 @@ paths:
 
         methodCode.Should().Contain("requestPart,");
         methodCode.Should().Contain("Request = requestPart,");
+        methodCode.Should().Contain("__contentRequest.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(\"application/json\")");
         methodCode.Should().Contain("global::System.IO.Stream file,");
         methodCode.Should().Contain("request.Request");
         methodCode.Should().Contain("name: \"\\\"request\\\"\"");
