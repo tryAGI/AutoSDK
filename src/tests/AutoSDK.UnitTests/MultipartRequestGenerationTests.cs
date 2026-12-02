@@ -85,6 +85,50 @@ paths:
     }
 
     [TestMethod]
+    public void MultipartFormData_RequestPartDoesNotShadowStreamRequestWrapper()
+    {
+        const string yaml = """
+openapi: 3.0.3
+info:
+  title: Audio Decisions
+  version: 1.0.0
+paths:
+  /decisions:
+    post:
+      operationId: createDecision
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [request, file]
+              properties:
+                request:
+                  type: object
+                  properties:
+                    instructions:
+                      type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: ok
+""";
+
+        var data = AutoSDK.Generation.Data.Prepare(((yaml, DefaultSettings), GlobalSettings: DefaultSettings));
+        var method = data.Methods.Single(x => x.NotAsyncMethodName == "CreateDecision");
+        var methodCode = Sources.GenerateEndPoint(method);
+
+        methodCode.Should().Contain("requestPart,");
+        methodCode.Should().Contain("Request = requestPart,");
+        methodCode.Should().Contain("global::System.IO.Stream file,");
+        methodCode.Should().Contain("request.Request");
+        methodCode.Should().Contain("name: \"\\\"request\\\"\"");
+    }
+
+    [TestMethod]
     public void MultipartFormData_GeneratesStreamOverloadForRepeatedFileParts()
     {
         const string yaml = """

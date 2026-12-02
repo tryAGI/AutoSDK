@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AutoSDK.Extensions;
 using AutoSDK.Helpers;
 using AutoSDK.Models;
@@ -393,6 +394,26 @@ namespace {endPoint.Settings.Namespace}
         {
             builder.Append(TrimmedLine);
             return;
+        }
+
+        // The stream overload initializes a request wrapper named 'request'.
+        // Keep the wire/property name intact and disambiguate only its C# argument.
+        if (endPoint.Parameters.Any(static parameter =>
+                parameter.Location is null && parameter.ParameterName == "request"))
+        {
+            var parameterName = "requestPart";
+            while (endPoint.Parameters.Any(parameter => parameter.ParameterName == parameterName))
+            {
+                parameterName += "_";
+            }
+
+            endPoint = endPoint with
+            {
+                Parameters = endPoint.Parameters.Select(parameter =>
+                    parameter.Location is null && parameter.ParameterName == "request"
+                        ? parameter with { ParameterName = parameterName, ArgumentName = parameterName }
+                        : parameter).ToImmutableArray(),
+            };
         }
 
         builder.Append('\n');
