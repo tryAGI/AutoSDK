@@ -2153,6 +2153,12 @@ namespace {endPoint.Settings.Namespace}
             : !type.IsEnum && type.Properties.Length > 0
                 ? "application/json"
                 : null;
+        // A free-form object (`object`, a dictionary) has no dedicated serializer and would be sent as its
+        // ToString() - a type name - while the part claims to be JSON. Serialize it by its runtime type instead.
+        if (contentType is { Length: > 0 } partMediaType && IsJsonMediaType(partMediaType) && UsesToStringSerialization(type))
+        {
+            serializedValue = GenerateMultipartJsonSerializeExpression(serializedValueExpression, parameter.Settings);
+        }
         var contentTypeAssignment = string.IsNullOrWhiteSpace(contentType)
             ? TrimmedLine
             : $@"            {contentName}.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue({contentType!.ToCSharpStringLiteral()});";
@@ -2165,6 +2171,20 @@ namespace {endPoint.Settings.Namespace}
                 content: {contentName},
                 name: {partName});");
     }
+
+    /// <summary>
+    /// True when <see cref="GenerateSerializedValueExpression(TypeData, string, bool, EmitterSettings)"/> has no
+    /// serializer for the type and falls back to <c>ToString()</c>.
+    /// </summary>
+    private static bool UsesToStringSerialization(TypeData type) =>
+        type.CSharpTypeWithoutNullability != "string" &&
+        !type.IsEnum &&
+        !type.IsAnyOfLike &&
+        !type.IsDate &&
+        !type.IsDateTime &&
+        type.CSharpTypeWithoutNullability != "bool" &&
+        !IsInvariantCultureFormattable(type) &&
+        type.Properties.Length == 0;
 
     private static string GenerateMultipartJsonSerializeExpression(
         string valueExpression,

@@ -323,7 +323,7 @@ namespace G
                             if (request.Metadata != default)
                             {
 
-                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                var __contentMetadata = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Metadata!), JsonSerializerOptions));
                                 __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
                                     content: __contentMetadata,
@@ -1163,7 +1163,7 @@ namespace G
                             if (request.Metadata != default)
                             {
 
-                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                var __contentMetadata = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Metadata!), JsonSerializerOptions));
                                 __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
                                     content: __contentMetadata,
@@ -1875,7 +1875,7 @@ namespace G
                             if (request.Metadata != default)
                             {
 
-                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                var __contentMetadata = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Metadata!), JsonSerializerOptions));
                                 __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
                                     content: __contentMetadata,

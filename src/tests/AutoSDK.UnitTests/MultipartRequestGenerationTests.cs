@@ -465,4 +465,59 @@ paths:
         method.Parameters.Single(x => x.Name == "UploadFileOrder").IsRequired.Should().BeFalse();
         method.Parameters.Single(x => x.Name == "JobFileMapping").IsRequired.Should().BeFalse();
     }
+
+    [TestMethod]
+    public void FreeFormJsonParts_AreSerializedAsJsonNotToString()
+    {
+        const string yaml = """
+openapi: 3.0.3
+info:
+  title: Free-form JSON parts
+  version: 1.0.0
+paths:
+  /upload:
+    post:
+      operationId: uploadFile
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                metadata:
+                  type: object
+                  additionalProperties: true
+                labels:
+                  type: object
+                  additionalProperties:
+                    type: string
+                note:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+            encoding:
+              metadata:
+                contentType: application/json
+              labels:
+                contentType: application/vnd.labels+json; charset=utf-8
+              note:
+                contentType: text/plain
+      responses:
+        '204':
+          description: ok
+""";
+
+        var data = AutoSDK.Generation.Data.Prepare(((yaml, DefaultSettings), GlobalSettings: DefaultSettings));
+        var method = data.Methods.Single(x => x.NotAsyncMethodName == "UploadFile");
+        var methodCode = Sources.GenerateEndPoint(method);
+
+        methodCode.Should().Contain("var __contentMetadata = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Metadata!)");
+        methodCode.Should().Contain("var __contentLabels = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Labels!)");
+        methodCode.Should().NotContain("(request.Metadata!).ToString()");
+        methodCode.Should().NotContain("(request.Labels!).ToString()");
+        methodCode.Should().Contain("var __contentNote = new global::System.Net.Http.StringContent(request.Note ?? string.Empty);");
+    }
 }
