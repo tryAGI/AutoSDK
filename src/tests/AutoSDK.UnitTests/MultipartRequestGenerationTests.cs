@@ -520,4 +520,57 @@ paths:
         methodCode.Should().NotContain("(request.Labels!).ToString()");
         methodCode.Should().Contain("var __contentNote = new global::System.Net.Http.StringContent(request.Note ?? string.Empty);");
     }
+
+    [TestMethod]
+    public void ObjectPartsWithoutEncoding_DefaultToJson()
+    {
+        const string yaml = """
+openapi: 3.0.3
+info:
+  title: Object parts without encoding
+  version: 1.0.0
+paths:
+  /upload:
+    post:
+      operationId: uploadFile
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                metadata:
+                  type: object
+                  additionalProperties: true
+                labels:
+                  type: object
+                  additionalProperties:
+                    type: string
+                note:
+                  type: string
+                count:
+                  type: integer
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: ok
+""";
+
+        var data = AutoSDK.Generation.Data.Prepare(((yaml, DefaultSettings), GlobalSettings: DefaultSettings));
+        var method = data.Methods.Single(x => x.NotAsyncMethodName == "UploadFile");
+        var methodCode = Sources.GenerateEndPoint(method);
+
+        method.Parameters.Single(x => x.Id == "metadata").ContentType.Should().Be("application/json");
+        method.Parameters.Single(x => x.Id == "labels").ContentType.Should().Be("application/json");
+        method.Parameters.Single(x => x.Id == "note").ContentType.Should().BeNull();
+        method.Parameters.Single(x => x.Id == "count").ContentType.Should().BeNull();
+        methodCode.Should().Contain("__contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(\"application/json\")");
+        methodCode.Should().Contain("global::System.Text.Json.JsonSerializer.Serialize((request.Metadata!)");
+        methodCode.Should().NotContain("(request.Metadata!).ToString()");
+        methodCode.Should().NotContain("(request.Labels!).ToString()");
+    }
 }

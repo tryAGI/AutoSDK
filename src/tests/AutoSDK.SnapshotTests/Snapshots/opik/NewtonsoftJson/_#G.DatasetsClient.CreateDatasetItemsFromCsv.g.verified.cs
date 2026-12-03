@@ -109,8 +109,10 @@ namespace G
 #endif
 
                             var __httpRequestContent = new global::System.Net.Http.MultipartFormDataContent();
+                            var __contentFile = new global::System.Net.Http.StringContent(global::Newtonsoft.Json.JsonConvert.SerializeObject((request.File!), JsonSerializerOptions));
+                            __contentFile.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                             __httpRequestContent.Add(
-                                content: new global::System.Net.Http.StringContent(request.File.ToString() ?? string.Empty),
+                                content: __contentFile,
                                 name: "\"file\"");
 
                             __httpRequestContent.Add(

@@ -189,7 +189,8 @@ public static class CSharpEndPointFactory
                 Summary = requestProperty.Summary,
                 ConverterType = requestProperty.ConverterType,
                 Description = requestProperty.Description,
-                ContentType = encoding?.ContentType,
+                ContentType = encoding?.ContentType ??
+                              GetDefaultMultipartPartContentType(requestMediaType, requestRepresentation.MediaTypeData, requestProperty.Id),
                 Style = encoding?.Style,
                 Explode = encoding?.Explode ?? false,
                 UnionVariantNames = unionVariantNames,
@@ -502,6 +503,29 @@ public static class CSharpEndPointFactory
             suffixes[parameter.Name] = suffix;
             parameters[i] = updated;
         }
+    }
+
+    /// <summary>
+    /// OpenAPI's default content type for a multipart part whose schema is an object, when the request's
+    /// <c>encoding</c> names none: <c>application/json</c>. Without it a free-form object (no declared
+    /// properties) was sent as <c>ToString()</c> with no content type.
+    /// </summary>
+    private static string? GetDefaultMultipartPartContentType(
+        string mediaType,
+        IOpenApiMediaType? mediaTypeData,
+        string propertyId)
+    {
+        if (!mediaType.NormalizeMimeType().Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase) ||
+            mediaTypeData?.Schema?.Properties is not { } properties ||
+            !properties.TryGetValue(propertyId, out var property) ||
+            property.Type is not { } type)
+        {
+            return null;
+        }
+
+        return (type & ~JsonSchemaType.Null) == JsonSchemaType.Object
+            ? "application/json"
+            : null;
     }
 
     private static RequestPropertySelection GetRequestProperties(SchemaContext? requestContext)

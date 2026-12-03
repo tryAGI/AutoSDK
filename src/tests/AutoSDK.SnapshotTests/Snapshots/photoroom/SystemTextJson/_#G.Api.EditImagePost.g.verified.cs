@@ -601,11 +601,13 @@ namespace G
                             if (request.Layers != default)
                             {
 
+                                var __contentLayers = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Layers!), JsonSerializerOptions));
+                                __contentLayers.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Layers.ToString() ?? string.Empty),
+                                    content: __contentLayers,
                                     name: "\"layers\"");
-
                             }
+
                             if (request.LightingMode != default)
                             {
 
@@ -1779,11 +1781,13 @@ namespace G
                             if (request.Layers != default)
                             {
 
+                                var __contentLayers = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Layers!), JsonSerializerOptions));
+                                __contentLayers.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Layers.ToString() ?? string.Empty),
+                                    content: __contentLayers,
                                     name: "\"layers\"");
-
                             }
+
                             if (request.LightingMode != default)
                             {
 
@@ -2960,11 +2964,13 @@ namespace G
                             if (request.Layers != default)
                             {
 
+                                var __contentLayers = new global::System.Net.Http.StringContent(global::System.Text.Json.JsonSerializer.Serialize((request.Layers!), JsonSerializerOptions));
+                                __contentLayers.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Layers.ToString() ?? string.Empty),
+                                    content: __contentLayers,
                                     name: "\"layers\"");
-
                             }
+
                             if (request.LightingMode != default)
                             {
 
