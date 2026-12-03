@@ -8,6 +8,16 @@ autosdk trim src/libs/MySdk/MySdk.csproj --remove-symbols --report-json artifact
 autosdk trim src/libs/MySdk/MySdk.csproj --aot --report-json artifacts/nativeaot.json
 ```
 
+## Checking a built package
+
+`--package` validates the `.nupkg` a pack step already produced instead of compiling the project again. That matters for large generated SDKs, where a second compile can take minutes and gigabytes:
+
+```bash
+autosdk trim --package artifacts/packages/MySdk.1.2.3.nupkg --report-json artifacts/trim.json
+```
+
+The check app references the package at its exact version, with the package's folder as a local feed. Every package in that folder resolves from it, so sibling packages of one family are checked as built, and everything else comes from nuget.org. Restore goes into the check's own temporary folder, so an older package with the same pre-release version in the shared NuGet cache is never used. `TrimmerSingleWarn` is turned off: otherwise ILLink reports a package's warnings as one IL2104 per assembly. The rooted assembly is the package's `lib/*/<id>.dll`, or its only library assembly. The check runs in the system temporary folder, outside any repository, so `Directory.Build.props` and central package management do not affect it.
+
 The default remains managed trimming with the .NET SDK's inherited symbol policy. `--aot` opts into an actual NativeAOT publication; it requires the target platform's native toolchain and can take substantially longer. `--remove-symbols` passes `TrimmerRemoveSymbols=true` to publication. It removes managed symbols during linking, reducing source/debug information. It does not request removal of native debug artifacts such as `.dbg` or `.dSYM`; those are reported separately. No package or global debug settings are changed.
 
 This command roots the complete target assembly to validate compatibility. The JSON `rooting` field states that explicitly. **These measurements are not unused-endpoint trimming acceptance.** To measure pruning, publish an application that calls the desired typed/MEAI endpoints from a precompiled NuGet package without a root-all context, execute its runtime contracts, and inspect which unrelated model/factory families remain.

@@ -135,7 +135,7 @@ python3 -I scripts/audit-single-value-response-enums.py
 - Commands in `Commands/`:
   - `generate`: Main SDK generation
   - `initialize`: Scaffold new SDK project structure
-  - `trim`: Validate trimming/NativeAOT compatibility for a .csproj
+  - `trim`: Validate trimming/NativeAOT compatibility for a .csproj, or for a built .nupkg with `--package` (no recompile)
   - `cli`: Generate CLI commands
   - `convert`: Convert OpenAPI formats
   - `simplify`: Simplify OpenAPI specs
