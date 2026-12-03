@@ -323,35 +323,55 @@ namespace G
                             if (request.Metadata != default)
                             {
 
+                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Metadata.ToString() ?? string.Empty),
+                                    content: __contentMetadata,
                                     name: "\"metadata\"");
-
                             }
+
                             if (request.ChunkingStrategy != default)
                             {
+                                if ((request.ChunkingStrategy).GetValueOrDefault().TryPickMaxCharsChunkingStrategy(out var __valueChunkingStrategy1))
+                                {
 
-                                __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.ChunkingStrategy.ToString() ?? string.Empty),
-                                    name: "\"chunking_strategy\"");
+                                    var __contentChunkingStrategy1 = new global::System.Net.Http.StringContent((__valueChunkingStrategy1!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy1.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy1,
+                                        name: "\"chunking_strategy\"");
+                                }
+                                else if ((request.ChunkingStrategy).GetValueOrDefault().TryPickSentenceChunkingStrategy(out var __valueChunkingStrategy2))
+                                {
 
+                                    var __contentChunkingStrategy2 = new global::System.Net.Http.StringContent((__valueChunkingStrategy2!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy2.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy2,
+                                        name: "\"chunking_strategy\"");
+                                }
                             }
+
                             if (request.TableExtractionConfig != default)
                             {
 
+                                var __contentTableExtractionConfig = new global::System.Net.Http.StringContent((request.TableExtractionConfig!).ToJson(JsonSerializerOptions));
+                                __contentTableExtractionConfig.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.TableExtractionConfig.ToJson(JsonSerializerOptions)),
+                                    content: __contentTableExtractionConfig,
                                     name: "\"table_extraction_config\"");
-
                             }
+
                             if (request.Filename != default)
                             {
 
+                                var __contentFilename = new global::System.Net.Http.StringContent(request.Filename ?? string.Empty);
+                                __contentFilename.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Filename ?? string.Empty),
+                                    content: __contentFilename,
                                     name: "\"filename\"");
-
                             }
+
                             var __contentFile = new global::System.Net.Http.ByteArrayContent(request.File ?? global::System.Array.Empty<byte>());
                             __contentFile.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(
                                 request.Filename is null
@@ -1143,35 +1163,55 @@ namespace G
                             if (request.Metadata != default)
                             {
 
+                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Metadata.ToString() ?? string.Empty),
+                                    content: __contentMetadata,
                                     name: "\"metadata\"");
-
                             }
+
                             if (request.ChunkingStrategy != default)
                             {
+                                if ((request.ChunkingStrategy).GetValueOrDefault().TryPickMaxCharsChunkingStrategy(out var __valueChunkingStrategy1))
+                                {
 
-                                __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.ChunkingStrategy.ToString() ?? string.Empty),
-                                    name: "\"chunking_strategy\"");
+                                    var __contentChunkingStrategy1 = new global::System.Net.Http.StringContent((__valueChunkingStrategy1!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy1.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy1,
+                                        name: "\"chunking_strategy\"");
+                                }
+                                else if ((request.ChunkingStrategy).GetValueOrDefault().TryPickSentenceChunkingStrategy(out var __valueChunkingStrategy2))
+                                {
 
+                                    var __contentChunkingStrategy2 = new global::System.Net.Http.StringContent((__valueChunkingStrategy2!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy2.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy2,
+                                        name: "\"chunking_strategy\"");
+                                }
                             }
+
                             if (request.TableExtractionConfig != default)
                             {
 
+                                var __contentTableExtractionConfig = new global::System.Net.Http.StringContent((request.TableExtractionConfig!).ToJson(JsonSerializerOptions));
+                                __contentTableExtractionConfig.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.TableExtractionConfig.ToJson(JsonSerializerOptions)),
+                                    content: __contentTableExtractionConfig,
                                     name: "\"table_extraction_config\"");
-
                             }
+
                             if (request.Filename != default)
                             {
 
+                                var __contentFilename = new global::System.Net.Http.StringContent(request.Filename ?? string.Empty);
+                                __contentFilename.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Filename ?? string.Empty),
+                                    content: __contentFilename,
                                     name: "\"filename\"");
-
                             }
+
                             var __contentFile = new global::System.Net.Http.StreamContent(file);
                             __contentFile.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(
                                 request.Filename is null
@@ -1835,35 +1875,55 @@ namespace G
                             if (request.Metadata != default)
                             {
 
+                                var __contentMetadata = new global::System.Net.Http.StringContent((request.Metadata!).ToString() ?? string.Empty);
+                                __contentMetadata.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Metadata.ToString() ?? string.Empty),
+                                    content: __contentMetadata,
                                     name: "\"metadata\"");
-
                             }
+
                             if (request.ChunkingStrategy != default)
                             {
+                                if ((request.ChunkingStrategy).GetValueOrDefault().TryPickMaxCharsChunkingStrategy(out var __valueChunkingStrategy1))
+                                {
 
-                                __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.ChunkingStrategy.ToString() ?? string.Empty),
-                                    name: "\"chunking_strategy\"");
+                                    var __contentChunkingStrategy1 = new global::System.Net.Http.StringContent((__valueChunkingStrategy1!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy1.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy1,
+                                        name: "\"chunking_strategy\"");
+                                }
+                                else if ((request.ChunkingStrategy).GetValueOrDefault().TryPickSentenceChunkingStrategy(out var __valueChunkingStrategy2))
+                                {
 
+                                    var __contentChunkingStrategy2 = new global::System.Net.Http.StringContent((__valueChunkingStrategy2!).ToJson(JsonSerializerOptions));
+                                    __contentChunkingStrategy2.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                                    __httpRequestContent.Add(
+                                        content: __contentChunkingStrategy2,
+                                        name: "\"chunking_strategy\"");
+                                }
                             }
+
                             if (request.TableExtractionConfig != default)
                             {
 
+                                var __contentTableExtractionConfig = new global::System.Net.Http.StringContent((request.TableExtractionConfig!).ToJson(JsonSerializerOptions));
+                                __contentTableExtractionConfig.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.TableExtractionConfig.ToJson(JsonSerializerOptions)),
+                                    content: __contentTableExtractionConfig,
                                     name: "\"table_extraction_config\"");
-
                             }
+
                             if (request.Filename != default)
                             {
 
+                                var __contentFilename = new global::System.Net.Http.StringContent(request.Filename ?? string.Empty);
+                                __contentFilename.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Filename ?? string.Empty),
+                                    content: __contentFilename,
                                     name: "\"filename\"");
-
                             }
+
                             var __contentFile = new global::System.Net.Http.StreamContent(file);
                             __contentFile.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(
                                 request.Filename is null

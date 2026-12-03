@@ -162,11 +162,13 @@ namespace G
                             if (request.Audio != default)
                             {
 
+                                var __contentAudio = new global::System.Net.Http.StringContent((request.Audio!).ToJson(JsonSerializerOptions));
+                                __contentAudio.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Audio.ToJson(JsonSerializerOptions)),
+                                    content: __contentAudio,
                                     name: "\"audio\"");
-
                             }
+
                             __httpRequestContent.Add(
                                 content: new global::System.Net.Http.StringContent(request.AudioFormat ?? string.Empty),
                                 name: "\"audio_format\"");
@@ -742,11 +744,13 @@ namespace G
                             if (request.Audio != default)
                             {
 
+                                var __contentAudio = new global::System.Net.Http.StringContent((request.Audio!).ToJson(JsonSerializerOptions));
+                                __contentAudio.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Audio.ToJson(JsonSerializerOptions)),
+                                    content: __contentAudio,
                                     name: "\"audio\"");
-
                             }
+
                             __httpRequestContent.Add(
                                 content: new global::System.Net.Http.StringContent(request.AudioFormat ?? string.Empty),
                                 name: "\"audio_format\"");
@@ -1245,11 +1249,13 @@ namespace G
                             if (request.Audio != default)
                             {
 
+                                var __contentAudio = new global::System.Net.Http.StringContent((request.Audio!).ToJson(JsonSerializerOptions));
+                                __contentAudio.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                                 __httpRequestContent.Add(
-                                    content: new global::System.Net.Http.StringContent(request.Audio.ToJson(JsonSerializerOptions)),
+                                    content: __contentAudio,
                                     name: "\"audio\"");
-
                             }
+
                             __httpRequestContent.Add(
                                 content: new global::System.Net.Http.StringContent(request.AudioFormat ?? string.Empty),
                                 name: "\"audio_format\"");
