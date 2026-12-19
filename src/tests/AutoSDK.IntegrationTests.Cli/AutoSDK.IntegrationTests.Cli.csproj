@@ -9,12 +9,12 @@
   </ItemGroup>
 
   <ItemGroup Label="Base packages">
-    <PackageReference Include="CliWrap" Version="3.10.5" />
-    <PackageReference Include="GitHubActionsTestLogger" Version="3.0.5">
+    <PackageReference Include="CliWrap" Version="3.12.0" />
+    <PackageReference Include="GitHubActionsTestLogger" Version="3.0.6">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="MSTest" Version="4.5.1" />
+    <PackageReference Include="MSTest" Version="4.5.3" />
     <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
@@ -32,7 +32,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
     <PackageReference Include="Microsoft.OpenApi" Version="$(MicrosoftOpenApiVersion)" />
     <PackageReference Include="Microsoft.OpenApi.Readers" Version="1.6.31" />
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Google.Protobuf" Version="3.37.1" />
   </ItemGroup>
 
 </Project>
