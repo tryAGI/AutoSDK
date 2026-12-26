@@ -1430,7 +1430,24 @@ namespace {endPoint.Settings.Namespace}
         // buffer in the consumer plugs in directly) instead of materializing a
         // payload byte[]. Returns the number of bytes written.
         var methodName = $"{endPoint.NotAsyncMethodName}WriteToAsync";
-        builder.Append($@"        /// <param name=""destination"">The buffer writer the response body is written to without materializing a byte array.</param>
+        builder.Append($"        {endPoint.Summary.ToXmlDocumentationSummary(level: 8)}");
+        for (var index = 0; index < endPoint.Parameters.Length; index++)
+        {
+            var parameter = endPoint.Parameters[index];
+            if (parameter.Location is null)
+            {
+                continue;
+            }
+            builder.Append('\n');
+            builder.Append($"        {parameter.Summary.ToXmlDocumentationForParam(parameter.ParameterName, level: 8)}");
+        }
+        if (!string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
+        {
+            builder.Append(@"
+        /// <param name=""request""></param>");
+        }
+        builder.Append($@"
+        /// <param name=""destination"">The buffer writer the response body is written to without materializing a byte array.</param>
         /// <param name=""requestOptions"">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
         /// <param name=""cancellationToken"">The token to cancel the operation with</param>
         /// <returns>The number of bytes written to <paramref name=""destination""/>.</returns>
