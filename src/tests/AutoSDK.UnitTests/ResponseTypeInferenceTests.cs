@@ -69,12 +69,15 @@ paths:
 
         generatedCode.Should().Contain("Task<byte[]> GetAudioAsync(");
         generatedCode.Should().Contain("Task<global::System.IO.Stream> GetAudioAsStreamAsync(");
+        generatedCode.Should().Contain("Task<long> GetAudioWriteToAsync(");
+        generatedCode.Should().Contain("global::System.Buffers.IBufferWriter<byte> destination");
         generatedCode.Should().Contain("ReadAsByteArrayAsync(");
         generatedCode.Should().Contain("HttpCompletionOption.ResponseHeadersRead");
         generatedCode.Should().Contain("return new global::G.ResponseStream(__response, __content);");
         generatedCode.Should().Contain("return __response.Body;");
         generatedCode.Should().Contain("body: __content");
         generatedInterface.Should().Contain("Task<global::System.IO.Stream> GetAudioAsStreamAsync(");
+        generatedInterface.Should().Contain("Task<long> GetAudioWriteToAsync(");
         generatedInterface.Should().Contain("Task<global::G.AutoSDKHttpResponse<global::System.IO.Stream>> GetAudioAsStreamAsResponseAsync(");
         var wrappedStream = Sources.GenerateMethod(endPoint, returnResponseWrapper: true, returnStreamResponse: true);
         wrappedStream.Should().Contain("HttpCompletionOption.ResponseHeadersRead");
