@@ -47,6 +47,21 @@ namespace G
         /// Download specified snapshot of the whole storage as a file
         /// </summary>
         /// <param name="snapshotName"></param>
+        /// <param name="destination">The buffer writer the response body is written to without materializing a byte array.</param>
+        /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
+        /// <param name="cancellationToken">The token to cancel the operation with</param>
+        /// <returns>The number of bytes written to <paramref name="destination"/>.</returns>
+        /// <exception cref="global::G.ApiException"></exception>
+        global::System.Threading.Tasks.Task<long> GetFullSnapshotWriteToAsync(
+            string snapshotName,
+            global::System.Buffers.IBufferWriter<byte> destination,
+            global::G.AutoSDKRequestOptions? requestOptions = default,
+            global::System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Download storage snapshot<br/>
+        /// Download specified snapshot of the whole storage as a file
+        /// </summary>
+        /// <param name="snapshotName"></param>
         /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
         /// <param name="cancellationToken">The token to cancel the operation with</param>
         /// <exception cref="global::G.ApiException"></exception>

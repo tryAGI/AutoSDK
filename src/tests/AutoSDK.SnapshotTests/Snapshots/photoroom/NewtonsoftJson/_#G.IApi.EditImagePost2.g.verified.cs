@@ -60,6 +60,24 @@ namespace G
         /// For new integrations, please use /v2/edit which offers all the same functionalities, plus additional AI features.
         /// </summary>
         /// <param name="request"></param>
+        /// <param name="destination">The buffer writer the response body is written to without materializing a byte array.</param>
+        /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
+        /// <param name="cancellationToken">The token to cancel the operation with</param>
+        /// <returns>The number of bytes written to <paramref name="destination"/>.</returns>
+        /// <exception cref="global::G.ApiException"></exception>
+        global::System.Threading.Tasks.Task<long> EditImagePost2WriteToAsync(
+
+            global::G.RenderImagePostParams request,
+            global::System.Buffers.IBufferWriter<byte> destination,
+            global::G.AutoSDKRequestOptions? requestOptions = default,
+            global::System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// [LEGACY] Image Editing v1 (Plus plan)<br/>
+        /// Deprecated: use /v2/edit instead.<br/>
+        /// This is a legacy endpoint, it is not recommended for new integrations.<br/>
+        /// For new integrations, please use /v2/edit which offers all the same functionalities, plus additional AI features.
+        /// </summary>
+        /// <param name="request"></param>
         /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
         /// <param name="cancellationToken">The token to cancel the operation with</param>
         /// <exception cref="global::G.ApiException"></exception>

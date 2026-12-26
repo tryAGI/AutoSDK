@@ -1189,6 +1189,86 @@ namespace G
         /// This endpoint is rate-limited and usage is tracked against your API quota.
         /// </summary>
         /// <param name="request"></param>
+        /// <param name="destination">The buffer writer the response body is written to without materializing a byte array.</param>
+        /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
+        /// <param name="cancellationToken">The token to cancel the operation with</param>
+        /// <returns>The number of bytes written to <paramref name="destination"/>.</returns>
+        /// <exception cref="global::G.ApiException"></exception>
+        public async global::System.Threading.Tasks.Task<long> ExportAuditLogEventsWriteToAsync(
+
+            global::G.AuditLogsExportRequest request,
+            global::System.Buffers.IBufferWriter<byte> destination,
+            global::G.AutoSDKRequestOptions? requestOptions = default,
+            global::System.Threading.CancellationToken cancellationToken = default)
+        {
+            destination = destination ?? throw new global::System.ArgumentNullException(nameof(destination));
+
+            using var __stream = await ExportAuditLogEventsAsStreamAsync(
+
+                request: request,
+                requestOptions: requestOptions,
+                cancellationToken: cancellationToken
+            ).ConfigureAwait(false);
+
+            long __written = 0;
+            while (true)
+            {
+                var __memory = destination.GetMemory(8192);
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+                var __read = await __stream.ReadAsync(__memory, cancellationToken).ConfigureAwait(false);
+#else
+                var __rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(__memory.Length);
+                int __read;
+                try
+                {
+                    __read = await __stream.ReadAsync(__rented, 0, __memory.Length, cancellationToken).ConfigureAwait(false);
+                    if (__read > 0)
+                    {
+                        new global::System.ReadOnlySpan<byte>(__rented, 0, __read).CopyTo(__memory.Span);
+                    }
+                }
+                finally
+                {
+                    global::System.Buffers.ArrayPool<byte>.Shared.Return(__rented);
+                }
+#endif
+                if (__read == 0)
+                {
+                    break;
+                }
+
+                destination.Advance(__read);
+                __written += __read;
+            }
+
+            return __written;
+        }
+        /// <summary>
+        /// Export audit log events as CSV<br/>
+        /// Export audit log events for a workspace or organization as a CSV file.<br/>
+        /// Exactly one of workspaceId or organizationId must be provided.<br/>
+        /// Supports the same filtering options as the query endpoints:<br/>
+        /// - Date range (Unix timestamps)<br/>
+        /// - Multiple actions<br/>
+        /// - Multiple actor IDs<br/>
+        /// - Target ID<br/>
+        /// **Export limits:**<br/>
+        /// - Maximum 10,000 events per export<br/>
+        /// - If more events match the filters, the export will be truncated<br/>
+        /// - Truncated exports include "_TRUNCATED" in the filename<br/>
+        /// **Example requests:**<br/>
+        /// - Export all events for an organization:<br/>
+        ///   {"organizationId": "12345678-1234-1234-1234-123456789abc"}<br/>
+        /// - Export filtered events:<br/>
+        ///   {"organizationId": "12345678-1234-1234-1234-123456789abc",<br/>
+        ///    "startDate": 1704067200, "endDate": 1735689599,<br/>
+        ///    "actions": ["billing.credits.consumed", "video.created"]}<br/>
+        /// - Export by workspace with filters:<br/>
+        ///   {"workspaceId": "12345678-1234-1234-1234-123456789abc",<br/>
+        ///    "actorIds": ["user-123", "user-456"]}<br/>
+        /// This endpoint is rate-limited and usage is tracked against your API quota.
+        /// </summary>
+        /// <param name="request"></param>
         /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
         /// <param name="cancellationToken">The token to cancel the operation with</param>
         /// <exception cref="global::G.ApiException"></exception>

@@ -54,6 +54,23 @@ namespace G
         /// </summary>
         /// <param name="collectionName"></param>
         /// <param name="shardId"></param>
+        /// <param name="destination">The buffer writer the response body is written to without materializing a byte array.</param>
+        /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
+        /// <param name="cancellationToken">The token to cancel the operation with</param>
+        /// <returns>The number of bytes written to <paramref name="destination"/>.</returns>
+        /// <exception cref="global::G.ApiException"></exception>
+        global::System.Threading.Tasks.Task<long> StreamShardSnapshotWriteToAsync(
+            string collectionName,
+            int shardId,
+            global::System.Buffers.IBufferWriter<byte> destination,
+            global::G.AutoSDKRequestOptions? requestOptions = default,
+            global::System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Download shard snapshot<br/>
+        /// Stream the current state of a shard as a snapshot file
+        /// </summary>
+        /// <param name="collectionName"></param>
+        /// <param name="shardId"></param>
         /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
         /// <param name="cancellationToken">The token to cancel the operation with</param>
         /// <exception cref="global::G.ApiException"></exception>
