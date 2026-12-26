@@ -42,6 +42,10 @@ internal sealed class CapabilitiesCommand : Command
             "--generate-polymorphic-array-helpers detects oneOf{string-enum, object-with-type-const} array items on its own and rewrites the consuming property to the generated hierarchy, rather than only emitting the base class for variants to be hand-modelled against."),
         ("behavior:cli-completion",
             "cli-project emits CliCompletion.cs for every generated CLI project, and wires `completion bash|zsh|fish` into the generated Program.cs for projects that are not --api-only. The script is built by walking the live command tree, so it cannot go stale."),
+        ("behavior:base64-json-sink",
+            "An operation whose JSON success response declares exactly one format:byte payload also gets a WriteToAsync variant that decodes that payload incrementally into a caller-provided IBufferWriter<byte>, without materializing the response model or a payload array."),
+        ("behavior:readonly-memory-upload",
+            "An operation with a raw binary request body also gets a ReadOnlyMemory<byte> overload that sends caller-owned memory without copying it into an array, resent as-is on retries."),
         ("behavior:call-scoped-auth",
             "An operation marked x-call-scoped-auth stamps AuthorizationOverride on the outgoing request, so a consumer DelegatingHandler can tell a call-scoped credential from the account default and leave it alone."),
     ];

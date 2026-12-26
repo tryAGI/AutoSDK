@@ -45,7 +45,8 @@ public static partial class Sources
     private static void AppendPrepareHookParameters(
         PooledStringBuilder builder,
         EndPoint endPoint,
-        bool passReferenceableByReference)
+        bool passReferenceableByReference,
+        string? requestTypeOverride = null)
     {
         for (var index = 0; index < endPoint.Parameters.Length; index++)
         {
@@ -62,7 +63,7 @@ public static partial class Sources
         if (!string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
             builder.Append($@",
-            {endPoint.RequestType.CSharpTypeWithoutNullability} request");
+            {requestTypeOverride ?? endPoint.RequestType.CSharpTypeWithoutNullability} request");
         }
     }
 
@@ -116,6 +117,14 @@ namespace {endPoint.Settings.Namespace}
         {
             builder.Append(TrimmedLine);
         }
+        if (ShouldGenerateBase64SinkMethod(endPoint))
+        {
+            builder.Append($@"
+        private static readonly string?[] s_{endPoint.NotAsyncMethodName}Base64Path = new string?[]
+        {{{GenerateBase64PathLiteral(endPoint)}
+        }};
+");
+        }
         builder.Append($@"
         partial void Prepare{endPoint.NotAsyncMethodName}Arguments(
             global::System.Net.Http.HttpClient httpClient");
@@ -125,7 +134,29 @@ namespace {endPoint.Settings.Namespace}
             global::System.Net.Http.HttpClient httpClient,
             global::System.Net.Http.HttpRequestMessage httpRequestMessage");
         AppendPrepareHookParameters(builder, endPoint, passReferenceableByReference: false);
-        builder.Append($@");
+        builder.Append($@");");
+        if (ShouldGenerateReadOnlyMemoryRequestMethod(endPoint))
+        {
+            builder.Append($@"
+        partial void Prepare{endPoint.NotAsyncMethodName}Arguments(
+            global::System.Net.Http.HttpClient httpClient");
+            AppendPrepareHookParameters(
+                builder,
+                endPoint,
+                passReferenceableByReference: true,
+                requestTypeOverride: "global::System.ReadOnlyMemory<byte>");
+            builder.Append($@");
+        partial void Prepare{endPoint.NotAsyncMethodName}Request(
+            global::System.Net.Http.HttpClient httpClient,
+            global::System.Net.Http.HttpRequestMessage httpRequestMessage");
+            AppendPrepareHookParameters(
+                builder,
+                endPoint,
+                passReferenceableByReference: false,
+                requestTypeOverride: "global::System.ReadOnlyMemory<byte>");
+            builder.Append($@");");
+        }
+        builder.Append($@"
         partial void Process{endPoint.NotAsyncMethodName}Response(
             global::System.Net.Http.HttpClient httpClient,
             global::System.Net.Http.HttpResponseMessage httpResponseMessage);
@@ -549,6 +580,59 @@ namespace {endPoint.Settings.Namespace}
                endPoint.ContentType == ContentType.ByteArray &&
                endPoint.SuccessResponse.Type.IsBinary &&
                endPoint.SuccessResponse.Type.CSharpTypeWithoutNullability == "byte[]";
+    }
+
+    /// <summary>
+    /// The JSON success response declares exactly one base64 payload whose
+    /// location is provable from the schema (see
+    /// <c>Base64ResponsePathDetector</c>), so a sink variant can decode it
+    /// incrementally into a caller-provided buffer writer instead of
+    /// materializing the response model and its payload array. For a body
+    /// that is itself <c>format: byte</c> this replaces the raw-bytes sink
+    /// variant, which would have written the JSON string token verbatim.
+    /// </summary>
+    public static bool ShouldGenerateBase64SinkMethod(EndPoint endPoint)
+    {
+        return endPoint.HasBase64ResponsePayload &&
+               !endPoint.Stream &&
+               !endPoint.HasHeterogeneousSuccessResponses;
+    }
+
+    /// <summary>
+    /// The request body is raw binary bytes, so an overload taking
+    /// <c>ReadOnlyMemory&lt;byte&gt;</c> can send caller-owned memory
+    /// without copying it into a <c>ByteArrayContent</c> (or an array at
+    /// all). Multipart binary parts keep their stream overloads; a base64
+    /// JSON string body is not raw bytes and is excluded by the media type.
+    /// </summary>
+    public static bool ShouldGenerateReadOnlyMemoryRequestMethod(EndPoint endPoint)
+    {
+        return !endPoint.IsMultipartFormData &&
+               endPoint.RequestType.CSharpTypeWithoutNullability == "byte[]" &&
+               (endPoint.RequestType.IsBinary ||
+                endPoint.RequestMediaType == "application/octet-stream");
+    }
+
+    private static string GenerateBase64PathLiteral(EndPoint endPoint)
+    {
+        var builder = new global::System.Text.StringBuilder();
+        for (var i = 0; i < endPoint.Base64ResponsePath.Length; i++)
+        {
+            var segment = endPoint.Base64ResponsePath[i];
+            builder.Append("\n            ");
+            builder.Append(segment == "A"
+                ? "null,"
+                : segment.Substring(1).ToCSharpStringLiteral() + ",");
+        }
+
+        return builder.ToString();
+    }
+
+    private static string GetDestinationParameterName(EndPoint endPoint)
+    {
+        return endPoint.Parameters.Any(x => x.ParameterName == "destination")
+            ? "destinationBuffer"
+            : "destination";
     }
 
     private static bool SupportsRequestRetry(EndPoint endPoint)
@@ -1301,7 +1385,9 @@ namespace {endPoint.Settings.Namespace}
 
     private static void AppendMethodParameterDeclarations(
         PooledStringBuilder builder,
-        EndPoint endPoint)
+        EndPoint endPoint,
+        string? requestTypeOverride = null,
+        string? destinationParameterName = null)
     {
         var hasParameters = false;
         for (var index = 0; index < endPoint.Parameters.Length; index++)
@@ -1321,7 +1407,14 @@ namespace {endPoint.Settings.Namespace}
         if (!string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
             builder.Append(hasParameters ? "\n\n" : "\n");
-            builder.Append($"            {endPoint.RequestType.CSharpTypeWithoutNullability} request,");
+            builder.Append($"            {requestTypeOverride ?? endPoint.RequestType.CSharpTypeWithoutNullability} request,");
+            hasParameters = true;
+        }
+
+        if (destinationParameterName is not null)
+        {
+            builder.Append(hasParameters ? "\n" : "\n");
+            builder.Append($"            global::System.Buffers.IBufferWriter<byte> {destinationParameterName},");
             hasParameters = true;
         }
 
@@ -1394,8 +1487,27 @@ namespace {endPoint.Settings.Namespace}
             if (!multipartStreamRequest)
             {
                 builder.Append('\n');
-                AppendBufferWriterMethod(builder, endPoint, isInterface);
+                if (ShouldGenerateBase64SinkMethod(endPoint))
+                {
+                    AppendMethodCore(
+                        builder,
+                        endPoint,
+                        isInterface,
+                        base64SinkResponse: true);
+                }
+                else
+                {
+                    AppendBufferWriterMethod(builder, endPoint, isInterface);
+                }
             }
+        }
+        else if (!multipartStreamRequest && ShouldGenerateBase64SinkMethod(endPoint))
+        {
+            AppendMethodCore(
+                builder,
+                endPoint,
+                isInterface,
+                base64SinkResponse: true);
         }
         else
         {
@@ -1415,6 +1527,16 @@ namespace {endPoint.Settings.Namespace}
         else
         {
             builder.Append(TrimmedLine);
+        }
+
+        if (!multipartStreamRequest && ShouldGenerateReadOnlyMemoryRequestMethod(endPoint))
+        {
+            builder.Append('\n');
+            AppendMethodCore(
+                builder,
+                endPoint,
+                isInterface,
+                readOnlyMemoryRequest: true);
         }
     }
 
@@ -1552,7 +1674,9 @@ namespace {endPoint.Settings.Namespace}
         bool isInterface = false,
         bool returnResponseWrapper = false,
         bool returnStreamResponse = false,
-        bool multipartStreamRequest = false)
+        bool multipartStreamRequest = false,
+        bool base64SinkResponse = false,
+        bool readOnlyMemoryRequest = false)
     {
         var useMultipartStreamRequest = multipartStreamRequest && ShouldGenerateMultipartStreamMethods(endPoint);
         if (multipartStreamRequest && !useMultipartStreamRequest)
@@ -1565,6 +1689,8 @@ namespace {endPoint.Settings.Namespace}
             !useMultipartStreamRequest &&
             !returnStreamResponse &&
             !returnResponseWrapper &&
+            !base64SinkResponse &&
+            !readOnlyMemoryRequest &&
             ShouldGenerateResponseWrapperMethod(endPoint);
         var requiresImplementationBody = !isInterface && !delegatesToResponseWrapper;
         var sendExpression = !requiresImplementationBody
@@ -1573,10 +1699,12 @@ namespace {endPoint.Settings.Namespace}
                 endPoint,
                 "__httpRequest",
                 "__effectiveCancellationToken",
-                forceResponseHeadersRead: returnStreamResponse || endPoint.HasHeterogeneousSuccessResponses);
+                forceResponseHeadersRead: returnStreamResponse || base64SinkResponse || endPoint.HasHeterogeneousSuccessResponses);
         var methodReturnsResponseStream = endPoint.RawStream || returnStreamResponse;
         var transfersResponseOwnership = methodReturnsResponseStream || endPoint.HasHeterogeneousSuccessResponses;
-        var taskType = returnResponseWrapper
+        var taskType = base64SinkResponse
+            ? "global::System.Threading.Tasks.Task<long>"
+            : returnResponseWrapper
             ? returnStreamResponse
                 ? $"global::System.Threading.Tasks.Task<global::{endPoint.Settings.Namespace}.AutoSDKHttpResponse<global::System.IO.Stream>>"
                 : $"global::System.Threading.Tasks.Task<{GetResponseWrapperType(endPoint)}>"
@@ -1589,7 +1717,9 @@ namespace {endPoint.Settings.Namespace}
             : string.IsNullOrWhiteSpace(endPoint.SuccessResponse.Type.CSharpType)
                 ? "global::System.Threading.Tasks.Task"
                 : $"global::System.Threading.Tasks.Task<{endPoint.SuccessResponse.Type.CSharpTypeWithoutNullability}>";
-        var methodName = returnStreamResponse
+        var methodName = base64SinkResponse
+            ? $"{endPoint.NotAsyncMethodName}WriteToAsync"
+            : returnStreamResponse
             ? returnResponseWrapper
                 ? $"{endPoint.NotAsyncMethodName}AsStreamAsResponseAsync"
                 : GetStreamResponseMethodName(endPoint)
@@ -1627,8 +1757,17 @@ namespace {endPoint.Settings.Namespace}
         }
         if (!useMultipartStreamRequest && !string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
-            builder.Append(@"
+            builder.Append(readOnlyMemoryRequest
+                ? @"
+        /// <param name=""request"">The request body bytes. The memory is sent without copying it into an array and is resent as-is on retries; keep it valid and unmodified until the call completes.</param>"
+                : @"
         /// <param name=""request""></param>");
+        }
+        if (base64SinkResponse)
+        {
+            builder.Append($@"
+        /// <param name=""{GetDestinationParameterName(endPoint)}"">The buffer writer the declared base64 payload is decoded into incrementally, without materializing the response model or a payload array. Array payloads concatenate in document order; a missing or null payload writes nothing. If the call fails after some payload was decoded, the destination may already contain a partial payload.</param>
+        /// <returns>The number of payload bytes written to <paramref name=""{GetDestinationParameterName(endPoint)}""/>.</returns>");
         }
         if (returnStreamResponse && returnResponseWrapper)
         {
@@ -1649,7 +1788,15 @@ namespace {endPoint.Settings.Namespace}
         }
         else
         {
-            AppendMethodParameterDeclarations(builder, endPoint);
+            AppendMethodParameterDeclarations(
+                builder,
+                endPoint,
+                requestTypeOverride: readOnlyMemoryRequest
+                    ? "global::System.ReadOnlyMemory<byte>"
+                    : null,
+                destinationParameterName: base64SinkResponse
+                    ? GetDestinationParameterName(endPoint)
+                    : null);
         }
         builder.Append($@"
             global::{endPoint.Settings.Namespace}.AutoSDKRequestOptions? requestOptions = default,
@@ -1755,12 +1902,16 @@ namespace {endPoint.Settings.Namespace}
 {GenerateOperationJsonSerializerContext(endPoint)}
 {(useMultipartStreamRequest
     ? GenerateMultipartStreamRequestInitialization(endPoint)
-    : string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) ||
+    : readOnlyMemoryRequest ||
+      string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) ||
       endPoint.RequestType.IsAnyOfLike ||
       endPoint.RequestType.IsValueType ? TrimmedLine : $@"{TrimmedLine}
             request = request ?? throw new global::System.ArgumentNullException(nameof(request));
 ")}
-{(useMultipartStreamRequest || string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) || endPoint.RequestType.IsAnyOfLike ? TrimmedLine : GeneratePinnedRequestCopy(endPoint, "request"))}
+{(base64SinkResponse ? $@"
+            {GetDestinationParameterName(endPoint)} = {GetDestinationParameterName(endPoint)} ?? throw new global::System.ArgumentNullException(nameof({GetDestinationParameterName(endPoint)}));
+" : TrimmedLine)}
+{(useMultipartStreamRequest || readOnlyMemoryRequest || string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) || endPoint.RequestType.IsAnyOfLike ? TrimmedLine : GeneratePinnedRequestCopy(endPoint, "request"))}
             PrepareArguments(
                 client: HttpClient);
             Prepare{endPoint.NotAsyncMethodName}Arguments(
@@ -1881,7 +2032,7 @@ namespace {endPoint.Settings.Namespace}
 {GenerateCookieParameterHandling(endPoint).AddIndent(4)}
 {GenerateCookieHeaderHandling(endPoint).AddIndent(4)}
  
-{GenerateRequestDataCore(endPoint, multipartStreamRequest: useMultipartStreamRequest, indentationLevel: 4)}
+{GenerateRequestDataCore(endPoint, multipartStreamRequest: useMultipartStreamRequest, indentationLevel: 4, readOnlyMemoryRequest: readOnlyMemoryRequest)}
                 global::{endPoint.Settings.Namespace}.AutoSDKRequestOptionsSupport.ApplyHeaders(
                     request: __httpRequest,
                     clientHeaders: Options.Headers,
@@ -1994,7 +2145,8 @@ namespace {endPoint.Settings.Namespace}
             returnStreamResponse: returnStreamResponse,
             cancellationTokenVariableName: "__effectiveCancellationToken",
             readResponseAsStringExpression: "__effectiveReadResponseAsString",
-            indentationLevel: 4);
+            indentationLevel: 4,
+            base64SinkResponse: base64SinkResponse);
         builder.Append($@"
 {(transfersResponseOwnership ? @"
                 }
@@ -3191,7 +3343,8 @@ namespace {endPoint.Settings.Namespace}
         bool returnStreamResponse,
         string cancellationTokenVariableName,
         string readResponseAsStringExpression,
-        int indentationLevel)
+        int indentationLevel,
+        bool base64SinkResponse = false)
     {
         var jsonSerializer = endPoint.Settings.JsonSerializerType.GetSerializer(endPoint.Settings.UseSharedJsonMetadata);
 
@@ -3520,6 +3673,67 @@ namespace {endPoint.Settings.Namespace}
             return;
         }
 
+        if (base64SinkResponse)
+        {
+            // Error responses above already threw for their statuses; the
+            // payload is written only after the success status is confirmed,
+            // so the retry loop above can never duplicate destination bytes.
+            // ReadResponseAsString is intentionally ignored here: buffering
+            // the body as a string is exactly what this variant avoids.
+            IndentedString.Append(builder, indentationLevel, $@"
+            try
+            {{
+                __response.EnsureSuccessStatusCode();
+
+                using var __content = await __response.Content.ReadAsStreamAsync(
+#if NET5_0_OR_GREATER
+                    {cancellationTokenVariableName}
+#endif
+                ).ConfigureAwait(false);
+
+                return await global::{endPoint.GlobalSettings.Namespace}.AutoSDKBase64JsonScanner.WriteToAsync(
+                    __content,
+                    {GetDestinationParameterName(endPoint)},
+                    s_{endPoint.NotAsyncMethodName}Base64Path,
+                    {cancellationTokenVariableName}).ConfigureAwait(false);
+            }}
+            catch (global::System.OperationCanceledException)
+            {{
+                throw;
+            }}
+            catch (global::System.IO.InvalidDataException)
+            {{
+                throw;
+            }}
+            catch (global::System.Exception __ex)
+            {{
+                string? __content = null;
+                try
+                {{
+                    __content = await __response.Content.ReadAsStringAsync(
+#if NET5_0_OR_GREATER
+                        {cancellationTokenVariableName}
+#endif
+                    ).ConfigureAwait(false);
+                }}
+                catch (global::System.Exception)
+                {{
+                }}
+
+                throw global::{endPoint.GlobalSettings.Namespace}.ApiException.Create(
+                    statusCode: __response.StatusCode,
+                    message: __content is {{ Length: > 0 }} ? __content : __response.ReasonPhrase ?? string.Empty,
+                    innerException: __ex,
+                    responseBody: __content,
+                    responseHeaders: global::System.Linq.Enumerable.ToDictionary(
+                        __response.Headers,
+                        h => h.Key,
+                        h => h.Value));
+            }}
+ ");
+            return;
+        }
+
         if (endPoint.RawStream || returnStreamResponse)
         {
             IndentedString.Append(builder, indentationLevel, @$"
@@ -3803,7 +4017,8 @@ namespace {endPoint.Settings.Namespace}
     private static string GenerateRequestDataCore(
         EndPoint endPoint,
         bool multipartStreamRequest,
-        int indentationLevel)
+        int indentationLevel,
+        bool readOnlyMemoryRequest = false)
     {
         if (string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
@@ -3917,8 +4132,14 @@ namespace {endPoint.Settings.Namespace}
 
         if (endPoint.RequestType.IsBinary || endPoint.RequestMediaType == "application/octet-stream")
         {
+            // A fresh content instance per attempt (this code runs inside
+            // the generated __CreateHttpRequest), so retries resend the
+            // same caller-owned memory without copying it.
+            var contentExpression = readOnlyMemoryRequest
+                ? $"new global::{endPoint.GlobalSettings.Namespace}.AutoSDKReadOnlyMemoryContent(request)"
+                : "new global::System.Net.Http.ByteArrayContent(request)";
             return NormalizedString.Create(indentationLevel, $@"
-            var __httpRequestContent = new global::System.Net.Http.ByteArrayContent(request);
+            var __httpRequestContent = {contentExpression};
             __httpRequestContent.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(""{EscapeCSharpStringLiteral(endPoint.RequestMediaType.NormalizeMimeType())}"");
             __httpRequest.Content = __httpRequestContent;
  ");

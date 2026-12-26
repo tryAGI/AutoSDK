@@ -38,6 +38,8 @@ public class CapabilitiesCommandTests
         output.Should().Contain("behavior:idempotency-without-vendor-extension");
         output.Should().Contain("behavior:polymorphic-array-auto-detection");
         output.Should().Contain("behavior:call-scoped-auth");
+        output.Should().Contain("behavior:base64-json-sink");
+        output.Should().Contain("behavior:readonly-memory-upload");
 
         // Checked by tryAGI/AutoSDK's own regenerate-cli-completion.sh, which until now inferred the
         // capability from a file turning up after the fact.

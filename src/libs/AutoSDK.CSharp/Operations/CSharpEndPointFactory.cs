@@ -291,6 +291,16 @@ public static class CSharpEndPointFactory
             ? servers[0]
             : default;
 
+        var base64ResponsePath = streamFormat == StreamFormat.None &&
+                                 !heterogeneousSuccessResponses &&
+                                 successResponse.MimeType.IsJsonMimeType() &&
+                                 operation.Operation.Responses != null &&
+                                 operation.Operation.Responses.TryGetValue(successResponse.StatusCode, out var successResponseValue) &&
+                                 successResponseValue.Content != null &&
+                                 successResponseValue.Content.TryGetValue(successResponse.MimeType, out var successMediaType)
+            ? Base64ResponsePathDetector.TryDetect(successMediaType.Schema)
+            : null;
+
         var endPoint = new EndPoint(
             Id: endPointId,
             ClassName: className,
@@ -367,6 +377,17 @@ public static class CSharpEndPointFactory
                 operation.Operation.Extensions, "x-autosdk-pageable-next-url", out var pageableNextUrl)
                 ? pageableNextUrl
                 : string.Empty);
+
+        if (base64ResponsePath is not null)
+        {
+            endPoint = endPoint with
+            {
+                HasBase64ResponsePayload = true,
+                Base64ResponsePath = base64ResponsePath
+                    .Select(static segment => segment is null ? "A" : "P" + segment)
+                    .ToImmutableArray(),
+            };
+        }
 
         if (heterogeneousSuccessResponses)
         {

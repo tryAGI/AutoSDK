@@ -432,6 +432,9 @@ public static class CSharpPipeline
                     .Concat(data.Methods.Any(static x => Sources.ShouldGenerateResponseStreamSupport(x))
                         ? [Sources.ResponseStream(data.Converters.Settings, cancellationToken)]
                         : [])
+                    .Concat(data.Methods.Any(static x => Sources.ShouldGenerateBufferSupport(x))
+                        ? [Sources.BufferSupport(data.Converters.Settings, cancellationToken)]
+                        : [])
                     .Concat(data.Methods.Any(static x => x.StreamFormat == AutoSDK.Models.StreamFormat.AwsEventStream)
                         ? [Sources.AwsEventStreamSupport(settings, cancellationToken)]
                         : [])

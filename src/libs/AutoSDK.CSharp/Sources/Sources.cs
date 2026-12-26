@@ -744,6 +744,17 @@ public static partial class Sources
             Text: GenerateCloudSigningHelpers(settings, className, cancellationToken: cancellationToken));
     }
 
+    public static FileWithName BufferSupport(
+        CSharpSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return new FileWithName(
+            Name: $"{settings.Namespace}.AutoSDKBufferSupport.g.cs",
+            Text: GenerateBufferSupport(settings));
+    }
+
     public static FileWithName ResponseStream(
         CSharpSettings settings,
         CancellationToken cancellationToken = default)

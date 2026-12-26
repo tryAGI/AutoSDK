@@ -56,6 +56,23 @@ public record struct EndPoint(
 {
     public EquatableArray<EndPointResponse> SuccessResponses { get; set; }
 
+    /// <summary>
+    /// Whether the JSON success response declares exactly one base64
+    /// (<c>format: byte</c>) payload whose location is provable from the
+    /// schema, so a sink variant can decode it into a caller-provided
+    /// buffer writer. See <see cref="Base64ResponsePath"/>.
+    /// </summary>
+    public bool HasBase64ResponsePayload { get; set; }
+
+    /// <summary>
+    /// Path segments to the declared base64 payload, encoded so the array
+    /// stays equatable: <c>"A"</c> matches any array element or map value,
+    /// any other segment is <c>"P"</c> followed by the exact property name.
+    /// Empty when the response body itself is the payload. Meaningful only
+    /// when <see cref="HasBase64ResponsePayload"/> is true.
+    /// </summary>
+    public EquatableArray<string> Base64ResponsePath { get; set; }
+
     public bool HasHeterogeneousSuccessResponses => !SuccessResponses.IsEmpty;
 
     public string JsonSerializerContextOverride { get; set; } = string.Empty;

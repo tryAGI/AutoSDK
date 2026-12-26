@@ -131,6 +131,12 @@ public class SdkGenerator : IIncrementalGenerator
                 .AsFileWithName(), context, Id)
             .AddSource(context);
         data
+            .SelectAndReportExceptions((x, c) => x.Methods.Any(static y => Sources.ShouldGenerateBufferSupport(y))
+                ? Sources.BufferSupport(x.Converters.Settings, c)
+                : FileWithName.Empty
+                .AsFileWithName(), context, Id)
+            .AddSource(context);
+        data
             .SelectAndReportExceptions((x, c) => x.Methods.Any(y => y.GenerateResponseWrapper && !y.EnumerableStream)
                 ? Sources.HttpResponse(
                     x.Converters.Settings,
