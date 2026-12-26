@@ -1,4 +1,4 @@
-﻿//HintName: G.IExcerptClient.AddPDFImageExcerpt.g.cs
+//HintName: G.IExcerptClient.AddPDFImageExcerpt.g.cs
 #nullable enable
 
 namespace G
@@ -16,6 +16,22 @@ namespace G
         global::System.Threading.Tasks.Task<global::G.ExcerptWithTagApps> AddPDFImageExcerptAsync(
 
             global::G.AddPDFImageExcerptRequest request,
+            global::G.AutoSDKRequestOptions? requestOptions = default,
+            global::System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// AddPDFImageExcerpt<br/>
+        /// AddPDFImageExcerpt
+        /// </summary>
+        /// <param name="request"></param>
+        /// <param name="destination">The buffer writer the declared base64 payload is decoded into incrementally, without materializing the response model or a payload array. Array payloads concatenate in document order; a missing or null payload writes nothing. If the call fails after some payload was decoded, the destination may already contain a partial payload.</param>
+        /// <returns>The number of payload bytes written to <paramref name="destination"/>.</returns>
+        /// <param name="requestOptions">Per-request overrides such as headers, query parameters, timeout, retries, and response buffering.</param>
+        /// <param name="cancellationToken">The token to cancel the operation with</param>
+        /// <exception cref="global::G.ApiException"></exception>
+        global::System.Threading.Tasks.Task<long> AddPDFImageExcerptWriteToAsync(
+
+            global::G.AddPDFImageExcerptRequest request,
+            global::System.Buffers.IBufferWriter<byte> destination,
             global::G.AutoSDKRequestOptions? requestOptions = default,
             global::System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
