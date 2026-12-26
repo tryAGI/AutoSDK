@@ -1517,7 +1517,7 @@ namespace {endPoint.Settings.Namespace}
                     __read = await __stream.ReadAsync(__rented, 0, __memory.Length, cancellationToken).ConfigureAwait(false);
                     if (__read > 0)
                     {
-                        __rented.AsSpan(0, __read).CopyTo(__memory.Span);
+                        new global::System.ReadOnlySpan<byte>(__rented, 0, __read).CopyTo(__memory.Span);
                     }
                 }
                 finally
