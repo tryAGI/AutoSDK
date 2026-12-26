@@ -177,6 +177,8 @@ namespace {endPoint.Settings.Namespace}
         AppendExtensionMethod(builder, endPoint);
         builder.Append('\n');
         AppendMultipartStreamMethods(builder, endPoint);
+        builder.Append('\n');
+        AppendMemoryRequestMethods(builder, endPoint);
         builder.Append(@"
     }
 }");
@@ -212,6 +214,8 @@ namespace {endPoint.Settings.Namespace}
         AppendExtensionMethod(builder, endPoint, isInterface: true);
         builder.Append('\n');
         AppendMultipartStreamMethods(builder, endPoint, isInterface: true);
+        builder.Append('\n');
+        AppendMemoryRequestMethods(builder, endPoint, isInterface: true);
         builder.Append(@"
     }
 }");
@@ -249,6 +253,40 @@ namespace {endPoint.Settings.Namespace}
                parameter.Type.SubTypes[0].Unbox<TypeData>().IsBinary;
     }
 
+    /// <summary>
+    /// Which caller-owned-memory request surface a generated method variant
+    /// carries. <see cref="None"/> is the ordinary model/byte[] surface;
+    /// every other kind sends borrowed memory without copying it into an
+    /// array, with a fresh <c>HttpContent</c> per attempt so retries resend
+    /// the same memory. Only standard .NET types appear on the generated
+    /// surface: <c>ReadOnlyMemory&lt;byte&gt;</c> and
+    /// <c>ReadOnlySequence&lt;byte&gt;</c>.
+    /// </summary>
+    private enum MemoryRequestKind
+    {
+        None,
+        Raw,
+        Base64Json,
+        MultipartMemory,
+        MultipartSequence,
+    }
+
+    /// <summary>How a multipart binary part's content is constructed.</summary>
+    private enum MultipartBinaryContentKind
+    {
+        ByteArray,
+        Stream,
+        Memory,
+        Sequence,
+    }
+
+    private static bool IsFlattenedMemoryRequest(MemoryRequestKind kind)
+    {
+        return kind is MemoryRequestKind.Base64Json or
+            MemoryRequestKind.MultipartMemory or
+            MemoryRequestKind.MultipartSequence;
+    }
+
     private static bool IsMultipartBinaryParameter(MethodParameter parameter)
     {
         return parameter.Location == null &&
@@ -271,6 +309,23 @@ namespace {endPoint.Settings.Namespace}
         // Stream overloads become equally applicable. See #312.
         return endPoint.Parameters.Any(static p =>
             IsMultipartBinaryParameter(p) && p.IsRequired && !p.HasSchemaDefault);
+    }
+
+    /// <summary>
+    /// A multipart binary part can be sent from caller-owned
+    /// <c>ReadOnlyMemory&lt;byte&gt;</c> or
+    /// <c>ReadOnlySequence&lt;byte&gt;</c> instead of a <c>byte[]</c> copy
+    /// or a stream: the part content writes the borrowed memory itself,
+    /// its length is known up front, and a fresh content instance per
+    /// attempt resends the same memory on retries (which is also what
+    /// makes these variants retryable, unlike the stream pair). The same
+    /// ambiguity suppression as the stream pair applies: when every binary
+    /// part is optional, a call omitting it would be equally applicable to
+    /// the byte[], stream, memory, and sequence overloads.
+    /// </summary>
+    public static bool ShouldGenerateMultipartMemoryMethods(EndPoint endPoint)
+    {
+        return ShouldGenerateMultipartStreamMethods(endPoint);
     }
 
     private static TypeData CreateMultipartStreamParameterType(
@@ -381,36 +436,141 @@ namespace {endPoint.Settings.Namespace}
         }
     }
 
-    private static string GenerateMultipartStreamParameterDeclarations(
-        IReadOnlyCollection<MethodParameter> parameters)
+    private static MethodParameter ToMultipartMemoryParameter(
+        MethodParameter parameter,
+        bool sequence)
     {
+        var payloadType = sequence
+            ? "global::System.Buffers.ReadOnlySequence<byte>"
+            : "global::System.ReadOnlyMemory<byte>";
+        var payloadName = sequence ? "sequence" : "memory";
+        if (parameter.Type.IsBinary)
+        {
+            return parameter with
+            {
+                Type = CreateMultipartStreamParameterType(
+                    payloadType,
+                    nullable: parameter.Type.CSharpTypeNullability || !parameter.IsRequired),
+                Summary = $"The {payloadName} to send as the multipart '{parameter.Id}' file part without copying it into an array. " +
+                          "Keep it valid and unmodified until the call completes, including retries; it is resent as-is on each attempt and never retained.",
+            };
+        }
+
+        if (IsBinaryArrayParameter(parameter))
+        {
+            return parameter with
+            {
+                Type = CreateMultipartStreamParameterType(
+                    $"global::System.Collections.Generic.IReadOnlyList<{payloadType}>",
+                    nullable: parameter.Type.CSharpTypeNullability),
+                Summary = $"The {payloadName} parts to send as multipart '{parameter.Id}' file parts without copying them into arrays. " +
+                          "Keep them valid and unmodified until the call completes, including retries; they are resent as-is on each attempt and never retained.",
+            };
+        }
+
+        return parameter;
+    }
+
+    private static IEnumerable<MethodParameter> GetMultipartMemoryMethodParameters(
+        EndPoint endPoint,
+        bool sequence)
+    {
+        foreach (var parameter in GetExtensionMethodParameters(endPoint))
+        {
+            var memoryParameter = ToMultipartMemoryParameter(parameter, sequence);
+            memoryParameter = memoryParameter with
+            {
+                Summary = NormalizeMultipartStreamParameterSummary(memoryParameter.Summary),
+            };
+            yield return memoryParameter;
+
+            if (IsBinaryArrayParameter(parameter))
+            {
+                yield return CreateMultipartStreamFileNamesParameter(parameter);
+            }
+        }
+    }
+
+    private static IEnumerable<MethodParameter> GetBase64JsonMethodParameters(EndPoint endPoint)
+    {
+        var leaf = GetBase64RequestLeafParameter(endPoint);
+        foreach (var parameter in GetExtensionMethodParameters(endPoint))
+        {
+            if (leaf is { } leafParameter &&
+                parameter.Location is null &&
+                parameter.Id == leafParameter.Id)
+            {
+                yield return parameter with
+                {
+                    Type = CreateMultipartStreamParameterType(
+                        "global::System.ReadOnlyMemory<byte>",
+                        nullable: parameter.Type.CSharpTypeNullability),
+                    Summary = $"The payload bytes, sent as the base64 value of '{parameter.Id}' without copying them into an array or materializing the base64 string. " +
+                              "Keep the memory valid and unmodified until the call completes, including retries; it is resent as-is on each attempt and never retained. " +
+                              "The prepare hooks receive the request model with this property empty; mutations they make to the other properties are reflected in the sent body.",
+                };
+                continue;
+            }
+
+            yield return parameter with
+            {
+                Summary = NormalizeMultipartStreamParameterSummary(parameter.Summary),
+            };
+        }
+    }
+
+    private static string GenerateMultipartStreamParameterDeclarations(
+        IReadOnlyCollection<MethodParameter> parameters,
+        string? destinationParameterName = null)
+    {
+        var destination = destinationParameterName is null
+            ? string.Empty
+            : $@"
+            global::System.Buffers.IBufferWriter<byte> {destinationParameterName},";
         return $@"{parameters.Where(static x => x.IsRequired && !x.HasSchemaDefault).Select(x => $@"
 {x.DisableDeprecationWarningIfRequired}
             {x.Type.CSharpType} {x.ParameterName},
-{x.DisableDeprecationWarningIfRequired}".TrimEnd()).Inject()}
+{x.DisableDeprecationWarningIfRequired}".TrimEnd()).Inject()}{destination}
 {parameters.Where(static x => !x.IsRequired || x.HasSchemaDefault).Select(x => $@"
 {x.DisableDeprecationWarningIfRequired}
             {x.Type.CSharpType} {x.ParameterName} = {x.ParameterDefaultValue},
 {x.DisableDeprecationWarningIfRequired}".TrimEnd()).Inject()}";
     }
 
-    private static string GenerateMultipartStreamRequestInitialization(EndPoint endPoint)
+    private static string GenerateFlattenedRequestInitialization(
+        EndPoint endPoint,
+        MemoryRequestKind memoryKind,
+        bool multipartStreamRequest)
     {
-        var nullChecks = endPoint.Parameters
-            .Where(x => IsMultipartBinaryParameter(x) && x.IsRequired && !x.Type.CSharpTypeNullability)
-            .Select(x => $@"
+        // Only the stream pair null-checks its binary parameters: a memory
+        // or sequence payload cannot be null unless declared nullable, and
+        // a nullable one sends an empty part, exactly like a null byte[].
+        var nullChecks = !multipartStreamRequest
+            ? string.Empty
+            : endPoint.Parameters
+                .Where(x => IsMultipartBinaryParameter(x) && x.IsRequired && !x.Type.CSharpTypeNullability)
+                .Select(x => $@"
             {x.ParameterName} = {x.ParameterName} ?? throw new global::System.ArgumentNullException(nameof({x.ParameterName}));")
-            .Inject();
+                .Inject();
+
+        var leaf = memoryKind == MemoryRequestKind.Base64Json
+            ? GetBase64RequestLeafParameter(endPoint)
+            : null;
 
         return $@"
 {nullChecks}
 {GenerateRequestInitialization(
     endPoint,
     "request",
-    x => IsMultipartBinaryParameter(x)
+    x => (multipartStreamRequest || IsFlattenedMemoryRequest(memoryKind)) &&
+         IsMultipartBinaryParameter(x)
         ? x.Type.IsBinary
             ? "global::System.Array.Empty<byte>()"
             : "new global::System.Collections.Generic.List<byte[]>()"
+        : leaf is { } leafParameter && x.Location is null && x.Id == leafParameter.Id
+            ? x.Type.CSharpTypeNullability
+                ? $"{x.ParameterName} is null ? null : global::System.Array.Empty<byte>()"
+                : "global::System.Array.Empty<byte>()"
         : IsRequestStreamParameter(x) && endPoint.ForcedRequestStreamValue is bool forcedRequestStreamValue
             ? forcedRequestStreamValue ? "true" : "false"
         : x.ParameterName)}";
@@ -427,28 +587,96 @@ namespace {endPoint.Settings.Namespace}
             return;
         }
 
-        // The stream overload initializes a request wrapper named 'request'.
-        // Keep the wire/property name intact and disambiguate only its C# argument.
-        if (endPoint.Parameters.Any(static parameter =>
-                parameter.Location is null && parameter.ParameterName == "request"))
-        {
-            var parameterName = "requestPart";
-            while (endPoint.Parameters.Any(parameter => parameter.ParameterName == parameterName))
-            {
-                parameterName += "_";
-            }
-
-            endPoint = endPoint with
-            {
-                Parameters = endPoint.Parameters.Select(parameter =>
-                    parameter.Location is null && parameter.ParameterName == "request"
-                        ? parameter with { ParameterName = parameterName, ArgumentName = parameterName }
-                        : parameter).ToImmutableArray(),
-            };
-        }
+        endPoint = RenameFlattenedRequestParameter(endPoint);
 
         builder.Append('\n');
         AppendMethodVariants(builder, endPoint, isInterface, multipartStreamRequest: true);
+    }
+
+    /// <summary>
+    /// A flattened overload initializes a request model named 'request'.
+    /// Keep the wire/property name intact and disambiguate only its C#
+    /// argument when a body property is itself named 'request'.
+    /// </summary>
+    private static EndPoint RenameFlattenedRequestParameter(EndPoint endPoint)
+    {
+        if (!endPoint.Parameters.Any(static parameter =>
+                parameter.Location is null && parameter.ParameterName == "request"))
+        {
+            return endPoint;
+        }
+
+        var parameterName = "requestPart";
+        while (endPoint.Parameters.Any(parameter => parameter.ParameterName == parameterName))
+        {
+            parameterName += "_";
+        }
+
+        return endPoint with
+        {
+            Parameters = endPoint.Parameters.Select(parameter =>
+                parameter.Location is null && parameter.ParameterName == "request"
+                    ? parameter with { ParameterName = parameterName, ArgumentName = parameterName }
+                    : parameter).ToImmutableArray(),
+        };
+    }
+
+    /// <summary>
+    /// The additive memory-upload variants that take flattened parameters:
+    /// base64-in-JSON and multipart memory/sequence, each followed by its
+    /// combined WriteTo variant when the operation also has a response
+    /// sink. Like the raw <c>ReadOnlyMemory&lt;byte&gt;</c> overload, these
+    /// have no AsResponse sibling; the surface stays one overload per
+    /// input kind plus the combined sink variant.
+    /// </summary>
+    private static void AppendMemoryRequestMethods(
+        PooledStringBuilder builder,
+        EndPoint endPoint,
+        bool isInterface = false)
+    {
+        var kinds = new List<MemoryRequestKind>();
+        if (ShouldGenerateBase64JsonRequestMethod(endPoint))
+        {
+            kinds.Add(MemoryRequestKind.Base64Json);
+        }
+        else if (ShouldGenerateMultipartMemoryMethods(endPoint))
+        {
+            kinds.Add(MemoryRequestKind.MultipartMemory);
+            kinds.Add(MemoryRequestKind.MultipartSequence);
+        }
+
+        if (kinds.Count == 0)
+        {
+            builder.Append(TrimmedLine);
+            return;
+        }
+
+        endPoint = RenameFlattenedRequestParameter(endPoint);
+        foreach (var kind in kinds)
+        {
+            builder.Append('\n');
+            AppendMethodCore(builder, endPoint, isInterface, memoryKind: kind);
+            if (ShouldGenerateBase64SinkMethod(endPoint))
+            {
+                builder.Append('\n');
+                AppendMethodCore(
+                    builder,
+                    endPoint,
+                    isInterface,
+                    base64SinkResponse: true,
+                    memoryKind: kind);
+            }
+            else if (ShouldGenerateStreamResponseMethod(endPoint))
+            {
+                builder.Append('\n');
+                AppendMethodCore(
+                    builder,
+                    endPoint,
+                    isInterface,
+                    binarySinkResponse: true,
+                    memoryKind: kind);
+            }
+        }
     }
 
     private static string GetRequestPropertyName(MethodParameter parameter)
@@ -613,6 +841,69 @@ namespace {endPoint.Settings.Namespace}
                 endPoint.RequestMediaType == "application/octet-stream");
     }
 
+    /// <summary>
+    /// The JSON request body declares exactly one base64 payload as a
+    /// direct, required property of the request model (detected with the
+    /// same discipline as the response sink: properties, items,
+    /// additionalProperties, allOf, and nullable unions are walked, and
+    /// two or more leaves, a real union, a discriminator, a cycle, or
+    /// excess depth declare nothing), so an overload can take that payload
+    /// as <c>ReadOnlyMemory&lt;byte&gt;</c> in place of the
+    /// <c>byte[]</c> property and splice it into the serialized body
+    /// without materializing a payload array or the whole base64 string.
+    /// The boundary is deliberate: a payload nested below a direct
+    /// property, inside an array or map, or in an optional or nullable
+    /// property generates nothing — an optional/nullable payload
+    /// parameter would make calls omitting it ambiguous with the
+    /// flattened byte[] overload, and a nested one cannot be replaced
+    /// without cloning the model graph.
+    /// The rest of the body is serialized exactly as the model overload
+    /// serializes it, so converters, naming, and null handling for every
+    /// other field are unchanged; only the payload slot is streamed.
+    /// </summary>
+    public static bool ShouldGenerateBase64JsonRequestMethod(EndPoint endPoint)
+    {
+        return endPoint.HasBase64RequestPayload &&
+               !endPoint.IsMultipartFormData &&
+               endPoint.RequestMediaType.IsJsonMimeType() &&
+               !endPoint.RequestMediaType.IsSequentialJsonMimeType() &&
+               !string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) &&
+               !endPoint.RequestType.IsArray &&
+               !endPoint.RequestType.IsEnum &&
+               !endPoint.RequestType.IsBase64 &&
+               !endPoint.RequestType.IsBinary &&
+               !endPoint.RequestType.IsAnyOfLike &&
+               !endPoint.RequestType.IsBaseClass &&
+               endPoint.RequestType.CSharpTypeWithoutNullability is not "string" &&
+               GetTransparentWrappedRequestType(endPoint) is null &&
+               GetBase64RequestLeafParameter(endPoint) is not null;
+    }
+
+    private static MethodParameter? GetBase64RequestLeafParameter(EndPoint endPoint)
+    {
+        if (!endPoint.HasBase64RequestPayload)
+        {
+            return null;
+        }
+
+        foreach (var parameter in endPoint.Parameters)
+        {
+            if (parameter.Location is null &&
+                parameter.Id == endPoint.Base64RequestPropertyId &&
+                parameter.IsRequired &&
+                !parameter.HasSchemaDefault &&
+                !parameter.IsDeprecated &&
+                !parameter.IsMultiPartFormDataFilename &&
+                parameter.Type.IsBase64 &&
+                parameter.Type.CSharpTypeWithoutNullability == "byte[]")
+            {
+                return parameter;
+            }
+        }
+
+        return null;
+    }
+
     private static string GenerateBase64PathLiteral(EndPoint endPoint)
     {
         var builder = new global::System.Text.StringBuilder();
@@ -630,14 +921,29 @@ namespace {endPoint.Settings.Namespace}
 
     private static string GetDestinationParameterName(EndPoint endPoint)
     {
-        return endPoint.Parameters.Any(x => x.ParameterName == "destination")
-            ? "destinationBuffer"
-            : "destination";
+        var name = "destination";
+        while (endPoint.Parameters.Any(x => x.ParameterName == name))
+        {
+            name += "Buffer";
+        }
+
+        return name;
     }
 
-    private static bool SupportsRequestRetry(EndPoint endPoint)
+    private static bool SupportsRequestRetry(
+        EndPoint endPoint,
+        MemoryRequestKind memoryKind = MemoryRequestKind.None,
+        bool multipartStreamRequest = false)
     {
-        return !endPoint.IsMultipartFormData &&
+        // A multipart body built from borrowed memory or a sequence is
+        // resendable exactly like a JSON or raw body: every attempt
+        // rebuilds the content over the same memory. The stream pair and
+        // the model overload keep the historical no-retry rule, because a
+        // consumed stream cannot be resent.
+        var resendableMultipart = memoryKind is MemoryRequestKind.MultipartMemory or
+            MemoryRequestKind.MultipartSequence;
+        return (!endPoint.IsMultipartFormData || resendableMultipart) &&
+               !multipartStreamRequest &&
                !endPoint.RequestMediaType.IsSequentialJsonMimeType() &&
                !endPoint.Parameters.Any(IsRequestStreamParameter);
     }
@@ -1536,7 +1842,29 @@ namespace {endPoint.Settings.Namespace}
                 builder,
                 endPoint,
                 isInterface,
-                readOnlyMemoryRequest: true);
+                memoryKind: MemoryRequestKind.Raw);
+            // Combined variant: borrowed-memory upload in, buffer-writer
+            // sink out, when the operation also has a WriteTo response.
+            if (ShouldGenerateBase64SinkMethod(endPoint))
+            {
+                builder.Append('\n');
+                AppendMethodCore(
+                    builder,
+                    endPoint,
+                    isInterface,
+                    base64SinkResponse: true,
+                    memoryKind: MemoryRequestKind.Raw);
+            }
+            else if (ShouldGenerateStreamResponseMethod(endPoint))
+            {
+                builder.Append('\n');
+                AppendMethodCore(
+                    builder,
+                    endPoint,
+                    isInterface,
+                    binarySinkResponse: true,
+                    memoryKind: MemoryRequestKind.Raw);
+            }
         }
     }
 
@@ -1676,7 +2004,8 @@ namespace {endPoint.Settings.Namespace}
         bool returnStreamResponse = false,
         bool multipartStreamRequest = false,
         bool base64SinkResponse = false,
-        bool readOnlyMemoryRequest = false)
+        bool binarySinkResponse = false,
+        MemoryRequestKind memoryKind = MemoryRequestKind.None)
     {
         var useMultipartStreamRequest = multipartStreamRequest && ShouldGenerateMultipartStreamMethods(endPoint);
         if (multipartStreamRequest && !useMultipartStreamRequest)
@@ -1685,12 +2014,14 @@ namespace {endPoint.Settings.Namespace}
             return;
         }
 
+        var sinkResponse = base64SinkResponse || binarySinkResponse;
+        var useFlattenedParameters = useMultipartStreamRequest || IsFlattenedMemoryRequest(memoryKind);
         var delegatesToResponseWrapper =
-            !useMultipartStreamRequest &&
+            !useFlattenedParameters &&
             !returnStreamResponse &&
             !returnResponseWrapper &&
-            !base64SinkResponse &&
-            !readOnlyMemoryRequest &&
+            !sinkResponse &&
+            memoryKind == MemoryRequestKind.None &&
             ShouldGenerateResponseWrapperMethod(endPoint);
         var requiresImplementationBody = !isInterface && !delegatesToResponseWrapper;
         var sendExpression = !requiresImplementationBody
@@ -1699,10 +2030,10 @@ namespace {endPoint.Settings.Namespace}
                 endPoint,
                 "__httpRequest",
                 "__effectiveCancellationToken",
-                forceResponseHeadersRead: returnStreamResponse || base64SinkResponse || endPoint.HasHeterogeneousSuccessResponses);
+                forceResponseHeadersRead: returnStreamResponse || sinkResponse || endPoint.HasHeterogeneousSuccessResponses);
         var methodReturnsResponseStream = endPoint.RawStream || returnStreamResponse;
         var transfersResponseOwnership = methodReturnsResponseStream || endPoint.HasHeterogeneousSuccessResponses;
-        var taskType = base64SinkResponse
+        var taskType = sinkResponse
             ? "global::System.Threading.Tasks.Task<long>"
             : returnResponseWrapper
             ? returnStreamResponse
@@ -1717,7 +2048,7 @@ namespace {endPoint.Settings.Namespace}
             : string.IsNullOrWhiteSpace(endPoint.SuccessResponse.Type.CSharpType)
                 ? "global::System.Threading.Tasks.Task"
                 : $"global::System.Threading.Tasks.Task<{endPoint.SuccessResponse.Type.CSharpTypeWithoutNullability}>";
-        var methodName = base64SinkResponse
+        var methodName = sinkResponse
             ? $"{endPoint.NotAsyncMethodName}WriteToAsync"
             : returnStreamResponse
             ? returnResponseWrapper
@@ -1729,15 +2060,21 @@ namespace {endPoint.Settings.Namespace}
         var cancellationTokenAttribute = endPoint.EnumerableStream && !isInterface
             ? "[global::System.Runtime.CompilerServices.EnumeratorCancellation] "
             : string.Empty;
-        var multipartStreamParameters = useMultipartStreamRequest
+        var flattenedParameters = useMultipartStreamRequest
             ? GetMultipartStreamMethodParameters(endPoint).ToArray()
-            : Array.Empty<MethodParameter>();
-        builder.Append($"        {endPoint.Summary.ToXmlDocumentationSummary(level: 8)}");
-        if (useMultipartStreamRequest)
-        {
-            for (var index = 0; index < multipartStreamParameters.Length; index++)
+            : memoryKind switch
             {
-                var parameter = multipartStreamParameters[index];
+                MemoryRequestKind.MultipartMemory => GetMultipartMemoryMethodParameters(endPoint, sequence: false).ToArray(),
+                MemoryRequestKind.MultipartSequence => GetMultipartMemoryMethodParameters(endPoint, sequence: true).ToArray(),
+                MemoryRequestKind.Base64Json => GetBase64JsonMethodParameters(endPoint).ToArray(),
+                _ => Array.Empty<MethodParameter>(),
+            };
+        builder.Append($"        {endPoint.Summary.ToXmlDocumentationSummary(level: 8)}");
+        if (useFlattenedParameters)
+        {
+            for (var index = 0; index < flattenedParameters.Length; index++)
+            {
+                var parameter = flattenedParameters[index];
                 builder.Append('\n');
                 builder.Append($"        {parameter.Summary.ToXmlDocumentationForParam(parameter.ParameterName, level: 8)}");
             }
@@ -1755,9 +2092,9 @@ namespace {endPoint.Settings.Namespace}
                 builder.Append($"        {parameter.Summary.ToXmlDocumentationForParam(parameter.ParameterName, level: 8)}");
             }
         }
-        if (!useMultipartStreamRequest && !string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
+        if (!useFlattenedParameters && !string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
-            builder.Append(readOnlyMemoryRequest
+            builder.Append(memoryKind == MemoryRequestKind.Raw
                 ? @"
         /// <param name=""request"">The request body bytes. The memory is sent without copying it into an array and is resent as-is on retries; keep it valid and unmodified until the call completes.</param>"
                 : @"
@@ -1768,6 +2105,12 @@ namespace {endPoint.Settings.Namespace}
             builder.Append($@"
         /// <param name=""{GetDestinationParameterName(endPoint)}"">The buffer writer the declared base64 payload is decoded into incrementally, without materializing the response model or a payload array. Array payloads concatenate in document order; a missing or null payload writes nothing. If the call fails after some payload was decoded, the destination may already contain a partial payload.</param>
         /// <returns>The number of payload bytes written to <paramref name=""{GetDestinationParameterName(endPoint)}""/>.</returns>");
+        }
+        if (binarySinkResponse)
+        {
+            builder.Append($@"
+        /// <param name=""{GetDestinationParameterName(endPoint)}"">The buffer writer the response body is written to chunk by chunk, without materializing a byte array. If the call fails after some body bytes were read, the destination may already contain a partial body.</param>
+        /// <returns>The number of bytes written to <paramref name=""{GetDestinationParameterName(endPoint)}""/>.</returns>");
         }
         if (returnStreamResponse && returnResponseWrapper)
         {
@@ -1782,19 +2125,23 @@ namespace {endPoint.Settings.Namespace}
         {GenerateEndPointAttributes(endPoint)}
         {(isInterface ? "" : "public async ")}{taskType} {methodName}(
 ");
-        if (useMultipartStreamRequest)
+        if (useFlattenedParameters)
         {
-            builder.Append(GenerateMultipartStreamParameterDeclarations(multipartStreamParameters));
+            builder.Append(GenerateMultipartStreamParameterDeclarations(
+                flattenedParameters,
+                destinationParameterName: sinkResponse
+                    ? GetDestinationParameterName(endPoint)
+                    : null));
         }
         else
         {
             AppendMethodParameterDeclarations(
                 builder,
                 endPoint,
-                requestTypeOverride: readOnlyMemoryRequest
+                requestTypeOverride: memoryKind == MemoryRequestKind.Raw
                     ? "global::System.ReadOnlyMemory<byte>"
                     : null,
-                destinationParameterName: base64SinkResponse
+                destinationParameterName: sinkResponse
                     ? GetDestinationParameterName(endPoint)
                     : null);
         }
@@ -1900,18 +2247,18 @@ namespace {endPoint.Settings.Namespace}
         builder.Append(@$"
         {{
 {GenerateOperationJsonSerializerContext(endPoint)}
-{(useMultipartStreamRequest
-    ? GenerateMultipartStreamRequestInitialization(endPoint)
-    : readOnlyMemoryRequest ||
+{(useFlattenedParameters
+    ? GenerateFlattenedRequestInitialization(endPoint, memoryKind, useMultipartStreamRequest)
+    : memoryKind == MemoryRequestKind.Raw ||
       string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) ||
       endPoint.RequestType.IsAnyOfLike ||
       endPoint.RequestType.IsValueType ? TrimmedLine : $@"{TrimmedLine}
             request = request ?? throw new global::System.ArgumentNullException(nameof(request));
 ")}
-{(base64SinkResponse ? $@"
+{(sinkResponse ? $@"
             {GetDestinationParameterName(endPoint)} = {GetDestinationParameterName(endPoint)} ?? throw new global::System.ArgumentNullException(nameof({GetDestinationParameterName(endPoint)}));
 " : TrimmedLine)}
-{(useMultipartStreamRequest || readOnlyMemoryRequest || string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) || endPoint.RequestType.IsAnyOfLike ? TrimmedLine : GeneratePinnedRequestCopy(endPoint, "request"))}
+{(useFlattenedParameters || memoryKind == MemoryRequestKind.Raw || string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) || endPoint.RequestType.IsAnyOfLike ? TrimmedLine : GeneratePinnedRequestCopy(endPoint, "request"))}
             PrepareArguments(
                 client: HttpClient);
             Prepare{endPoint.NotAsyncMethodName}Arguments(
@@ -1920,6 +2267,7 @@ namespace {endPoint.Settings.Namespace}
                     .Select(x => $@",
                 {x.ParameterName}: {(x.Type.IsReferenceable ? "ref " : "")}{x.ParameterName}").Inject(emptyValue: "")}{(string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType) ? "" : @",
                 request: request")});
+{(memoryKind == MemoryRequestKind.Base64Json ? GenerateBase64JsonSplice(endPoint) : TrimmedLine)}
 {(!endPoint.AuthorizationRequirements.IsEmpty ? $@"
 
             var __authorizations = global::{endPoint.GlobalSettings.Namespace}.EndPointSecurityResolver.ResolveAuthorizations(
@@ -1950,7 +2298,7 @@ namespace {endPoint.Settings.Namespace}
             var __maxAttempts = global::{endPoint.Settings.Namespace}.AutoSDKRequestOptionsSupport.GetMaxAttempts(
                 clientOptions: Options,
                 requestOptions: requestOptions,
-                supportsRetry: {(SupportsRequestRetry(endPoint) ? "true" : "false")});
+                supportsRetry: {(SupportsRequestRetry(endPoint, memoryKind, useMultipartStreamRequest) ? "true" : "false")});
 
             global::System.Net.Http.HttpRequestMessage __CreateHttpRequest()
             {{
@@ -2032,7 +2380,7 @@ namespace {endPoint.Settings.Namespace}
 {GenerateCookieParameterHandling(endPoint).AddIndent(4)}
 {GenerateCookieHeaderHandling(endPoint).AddIndent(4)}
  
-{GenerateRequestDataCore(endPoint, multipartStreamRequest: useMultipartStreamRequest, indentationLevel: 4, readOnlyMemoryRequest: readOnlyMemoryRequest)}
+{GenerateRequestDataCore(endPoint, multipartStreamRequest: useMultipartStreamRequest, indentationLevel: 4, memoryKind: memoryKind)}
                 global::{endPoint.Settings.Namespace}.AutoSDKRequestOptionsSupport.ApplyHeaders(
                     request: __httpRequest,
                     clientHeaders: Options.Headers,
@@ -2146,7 +2494,8 @@ namespace {endPoint.Settings.Namespace}
             cancellationTokenVariableName: "__effectiveCancellationToken",
             readResponseAsStringExpression: "__effectiveReadResponseAsString",
             indentationLevel: 4,
-            base64SinkResponse: base64SinkResponse);
+            base64SinkResponse: base64SinkResponse,
+            binarySinkResponse: binarySinkResponse);
         builder.Append($@"
 {(transfersResponseOwnership ? @"
                 }
@@ -2202,9 +2551,11 @@ namespace {endPoint.Settings.Namespace}
     private static string GenerateMultipartParameterContent(
         EndPoint endPoint,
         MethodParameter parameter,
-        bool multipartStreamRequest)
+        MultipartBinaryContentKind contentKind)
     {
-        var valueExpression = multipartStreamRequest && IsMultipartBinaryParameter(parameter)
+        var flattenedBinary = contentKind != MultipartBinaryContentKind.ByteArray &&
+                              IsMultipartBinaryParameter(parameter);
+        var valueExpression = flattenedBinary
             ? parameter.ParameterName
             : $"request.{parameter.Name}";
         var add = (parameter.Type.AnyOfCount > 0 || parameter.Type.OneOfCount > 0) &&
@@ -2216,7 +2567,7 @@ namespace {endPoint.Settings.Namespace}
                 parameter.Type,
                 valueExpression,
                 suffix: string.Empty,
-                useStream: multipartStreamRequest && IsMultipartBinaryParameter(parameter),
+                contentKind: flattenedBinary ? contentKind : MultipartBinaryContentKind.ByteArray,
                 isTopLevelParameter: true);
 
         if (parameter.IsRequired)
@@ -2224,8 +2575,15 @@ namespace {endPoint.Settings.Namespace}
             return add + "\n";
         }
 
+        // A nullable ReadOnlyMemory/ReadOnlySequence part has no !=
+        // operator against default; omission is null.
+        var optionalCondition = flattenedBinary &&
+                                contentKind is MultipartBinaryContentKind.Memory or MultipartBinaryContentKind.Sequence &&
+                                parameter.Type.IsBinary
+            ? $"{valueExpression} is not null"
+            : $"{valueExpression} != {parameter.ParameterDefaultValue}";
         return $@"
-            if ({valueExpression} != {parameter.ParameterDefaultValue})
+            if ({optionalCondition})
             {{
 {add.AddIndent(1)}
             }}
@@ -2267,7 +2625,7 @@ namespace {endPoint.Settings.Namespace}
                 variant,
                 localName,
                 suffix: variantNumber.ToString(global::System.Globalization.CultureInfo.InvariantCulture),
-                useStream: false,
+                contentKind: MultipartBinaryContentKind.ByteArray,
                 isTopLevelParameter: false);
 
             return $@"
@@ -2284,17 +2642,18 @@ namespace {endPoint.Settings.Namespace}
         TypeData type,
         string valueExpression,
         string suffix,
-        bool useStream,
+        MultipartBinaryContentKind contentKind,
         bool isTopLevelParameter)
     {
         if (type.IsArray && !type.SubTypes.IsEmpty)
         {
             return GenerateMultipartArrayContent(
+                endPoint,
                 parameter,
                 type.SubTypes[0].Unbox<TypeData>(),
                 valueExpression,
                 suffix,
-                useStream,
+                contentKind,
                 isTopLevelParameter);
         }
 
@@ -2311,11 +2670,13 @@ namespace {endPoint.Settings.Namespace}
             }
 
             return GenerateMultipartBinaryPart(
+                endPoint,
                 parameter,
                 valueExpression,
                 suffix,
-                useStream,
-                suppliedFileNameExpression);
+                contentKind,
+                suppliedFileNameExpression,
+                valueIsNullable: type.CSharpTypeNullability);
         }
 
         return GenerateMultipartStringPart(
@@ -2327,11 +2688,12 @@ namespace {endPoint.Settings.Namespace}
     }
 
     private static string GenerateMultipartArrayContent(
+        EndPoint endPoint,
         MethodParameter parameter,
         TypeData itemType,
         string valueExpression,
         string suffix,
-        bool useStream,
+        MultipartBinaryContentKind contentKind,
         bool isTopLevelParameter)
     {
         var indexName = $"__i{parameter.Name}{suffix}";
@@ -2340,19 +2702,21 @@ namespace {endPoint.Settings.Namespace}
         string itemContent;
         if (itemType.IsBinary)
         {
-            var suppliedFileNameExpression = useStream && isTopLevelParameter
+            var suppliedFileNameExpression = contentKind != MultipartBinaryContentKind.ByteArray && isTopLevelParameter
                 ? $"{parameter.ParameterName}FileNames != null && " +
                   $"{indexName} < {parameter.ParameterName}FileNames.Count && " +
                   $"{parameter.ParameterName}FileNames[{indexName}] != null " +
                   $"? {parameter.ParameterName}FileNames[{indexName}] : null"
                 : null;
             itemContent = GenerateMultipartBinaryPart(
+                endPoint,
                 parameter,
                 itemExpression,
                 suffix + "Item",
-                useStream,
+                contentKind,
                 suppliedFileNameExpression,
-                defaultFileNameExpression: $"$\"file{{{indexName}}}.bin\"");
+                defaultFileNameExpression: $"$\"file{{{indexName}}}.bin\"",
+                valueIsNullable: false);
         }
         else
         {
@@ -2372,21 +2736,32 @@ namespace {endPoint.Settings.Namespace}
     }
 
     private static string GenerateMultipartBinaryPart(
+        EndPoint endPoint,
         MethodParameter parameter,
         string valueExpression,
         string suffix,
-        bool useStream,
+        MultipartBinaryContentKind contentKind,
         string? suppliedFileNameExpression,
-        string defaultFileNameExpression = "\"file.bin\"")
+        string defaultFileNameExpression = "\"file.bin\"",
+        bool valueIsNullable = true)
     {
         var contentName = $"__content{parameter.Name}{suffix}";
         var fileNameName = $"__fileName{parameter.Name}{suffix}";
         var fileNameExpression = string.IsNullOrWhiteSpace(suppliedFileNameExpression)
             ? defaultFileNameExpression
             : $"({suppliedFileNameExpression}) ?? {defaultFileNameExpression}";
-        var contentConstructor = useStream
-            ? $"new global::System.Net.Http.StreamContent({valueExpression})"
-            : $"new global::System.Net.Http.ByteArrayContent({valueExpression} ?? global::System.Array.Empty<byte>())";
+        var contentConstructor = contentKind switch
+        {
+            MultipartBinaryContentKind.Stream =>
+                $"new global::System.Net.Http.StreamContent({valueExpression})",
+            MultipartBinaryContentKind.Memory => valueIsNullable
+                ? $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent({valueExpression} ?? global::System.ReadOnlyMemory<byte>.Empty)"
+                : $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent({valueExpression})",
+            MultipartBinaryContentKind.Sequence => valueIsNullable
+                ? $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlySequenceContent({valueExpression} ?? global::System.Buffers.ReadOnlySequence<byte>.Empty)"
+                : $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlySequenceContent({valueExpression})",
+            _ => $"new global::System.Net.Http.ByteArrayContent({valueExpression} ?? global::System.Array.Empty<byte>())",
+        };
         var partName = $"\"{parameter.Id}\"".ToCSharpStringLiteral();
 
         return $@"
@@ -3344,7 +3719,8 @@ namespace {endPoint.Settings.Namespace}
         string cancellationTokenVariableName,
         string readResponseAsStringExpression,
         int indentationLevel,
-        bool base64SinkResponse = false)
+        bool base64SinkResponse = false,
+        bool binarySinkResponse = false)
     {
         var jsonSerializer = endPoint.Settings.JsonSerializerType.GetSerializer(endPoint.Settings.UseSharedJsonMetadata);
 
@@ -3691,7 +4067,7 @@ namespace {endPoint.Settings.Namespace}
 #endif
                 ).ConfigureAwait(false);
 
-                return await global::{endPoint.GlobalSettings.Namespace}.AutoSDKBase64JsonScanner.WriteToAsync(
+                return await global::{endPoint.Settings.Namespace}.AutoSDKBase64JsonScanner.WriteToAsync(
                     __content,
                     {GetDestinationParameterName(endPoint)},
                     s_{endPoint.NotAsyncMethodName}Base64Path,
@@ -3702,6 +4078,61 @@ namespace {endPoint.Settings.Namespace}
                 throw;
             }}
             catch (global::System.IO.InvalidDataException)
+            {{
+                throw;
+            }}
+            catch (global::System.Exception __ex)
+            {{
+                string? __content = null;
+                try
+                {{
+                    __content = await __response.Content.ReadAsStringAsync(
+#if NET5_0_OR_GREATER
+                        {cancellationTokenVariableName}
+#endif
+                    ).ConfigureAwait(false);
+                }}
+                catch (global::System.Exception)
+                {{
+                }}
+
+                throw global::{endPoint.GlobalSettings.Namespace}.ApiException.Create(
+                    statusCode: __response.StatusCode,
+                    message: __content is {{ Length: > 0 }} ? __content : __response.ReasonPhrase ?? string.Empty,
+                    innerException: __ex,
+                    responseBody: __content,
+                    responseHeaders: global::System.Linq.Enumerable.ToDictionary(
+                        __response.Headers,
+                        h => h.Key,
+                        h => h.Value));
+            }}
+ ");
+            return;
+        }
+
+        if (binarySinkResponse)
+        {
+            // Same contract as the base64 sink: error responses above
+            // already threw, and the body is copied only after the success
+            // status is confirmed, so retries never duplicate destination
+            // bytes and an error status writes nothing.
+            IndentedString.Append(builder, indentationLevel, @$"
+            try
+            {{
+                __response.EnsureSuccessStatusCode();
+
+                using var __content = await __response.Content.ReadAsStreamAsync(
+#if NET5_0_OR_GREATER
+                    {cancellationTokenVariableName}
+#endif
+                ).ConfigureAwait(false);
+
+                return await global::{endPoint.Settings.Namespace}.AutoSDKBufferWriterCopy.WriteToAsync(
+                    __content,
+                    {GetDestinationParameterName(endPoint)},
+                    {cancellationTokenVariableName}).ConfigureAwait(false);
+            }}
+            catch (global::System.OperationCanceledException)
             {{
                 throw;
             }}
@@ -4007,6 +4438,74 @@ namespace {endPoint.Settings.Namespace}
             }}");
     }
 
+    /// <summary>
+    /// The generated prologue of a base64-in-JSON memory upload: serialize
+    /// the request model once with the sentinel payload standing in for
+    /// the borrowed memory, then cut the serialized body around the
+    /// sentinel's base64 form. Runs after the PrepareArguments hook, so
+    /// hook mutations to the other properties are reflected; the payload
+    /// property itself is restored to empty before any attempt is built,
+    /// and each attempt splices the same borrowed memory between the same
+    /// prefix and suffix. A null payload serializes the model as-is, so
+    /// null/omitted handling matches the model overload exactly.
+    /// </summary>
+    private static string GenerateBase64JsonSplice(EndPoint endPoint)
+    {
+        var leaf = GetBase64RequestLeafParameter(endPoint)!.Value;
+        var jsonSerializer = endPoint.Settings.JsonSerializerType.GetSerializer(endPoint.Settings.UseSharedJsonMetadata);
+        var serializeCall = jsonSerializer.GenerateSerializeCall(
+            endPoint.RequestType,
+            endPoint.Settings.JsonSerializerContext);
+        var propertyName = GetRequestPropertyName(leaf);
+        var contentNamespace = endPoint.Settings.Namespace;
+        var splice = $@"
+            byte[]? __base64JsonPrefix = null;
+            byte[]? __base64JsonSuffix = null;
+            string? __base64JsonBody = null;
+            request.{propertyName} = global::{contentNamespace}.AutoSDKBase64JsonContent.SentinelBytes;
+            try
+            {{
+                global::{contentNamespace}.AutoSDKBase64JsonContent.Split(
+                    {serializeCall},
+                    out __base64JsonPrefix,
+                    out __base64JsonSuffix);
+            }}
+            finally
+            {{
+                request.{propertyName} = global::System.Array.Empty<byte>();
+            }}
+";
+        if (!leaf.Type.CSharpTypeNullability)
+        {
+            return splice;
+        }
+
+        return $@"
+            byte[]? __base64JsonPrefix = null;
+            byte[]? __base64JsonSuffix = null;
+            string? __base64JsonBody = null;
+            if ({leaf.ParameterName} is not null)
+            {{
+                request.{propertyName} = global::{contentNamespace}.AutoSDKBase64JsonContent.SentinelBytes;
+                try
+                {{
+                    global::{contentNamespace}.AutoSDKBase64JsonContent.Split(
+                        {serializeCall},
+                        out __base64JsonPrefix,
+                        out __base64JsonSuffix);
+                }}
+                finally
+                {{
+                    request.{propertyName} = global::System.Array.Empty<byte>();
+                }}
+            }}
+            else
+            {{
+                __base64JsonBody = {serializeCall};
+            }}
+";
+    }
+
     public static string GenerateRequestData(
         EndPoint endPoint,
         bool multipartStreamRequest = false)
@@ -4018,7 +4517,7 @@ namespace {endPoint.Settings.Namespace}
         EndPoint endPoint,
         bool multipartStreamRequest,
         int indentationLevel,
-        bool readOnlyMemoryRequest = false)
+        MemoryRequestKind memoryKind = MemoryRequestKind.None)
     {
         if (string.IsNullOrWhiteSpace(endPoint.RequestType.CSharpType))
         {
@@ -4026,6 +4525,14 @@ namespace {endPoint.Settings.Namespace}
         }
 
         var jsonSerializer = endPoint.Settings.JsonSerializerType.GetSerializer(endPoint.Settings.UseSharedJsonMetadata);
+        var multipartContentKind = multipartStreamRequest
+            ? MultipartBinaryContentKind.Stream
+            : memoryKind switch
+            {
+                MemoryRequestKind.MultipartMemory => MultipartBinaryContentKind.Memory,
+                MemoryRequestKind.MultipartSequence => MultipartBinaryContentKind.Sequence,
+                _ => MultipartBinaryContentKind.ByteArray,
+            };
         if (endPoint.IsMultipartFormData)
         {
             return NormalizedString.Create(indentationLevel, $@"
@@ -4038,7 +4545,7 @@ namespace {endPoint.Settings.Namespace}
         (!x.Type.IsBinary && !x.Type.IsArray && !x.Type.IsEnum &&
          (x.Type.Properties.Length > 0 || !string.IsNullOrWhiteSpace(x.ContentType)))))
     {
-        return GenerateMultipartParameterContent(endPoint, x, multipartStreamRequest);
+        return GenerateMultipartParameterContent(endPoint, x, multipartContentKind);
     }
 
     var isBinaryArray = IsBinaryArrayParameter(x);
@@ -4049,8 +4556,32 @@ namespace {endPoint.Settings.Namespace}
             .FirstOrDefault() ?? (x.Name + "name")
         : string.Empty;
     var arrayFileNameParameterName = x.ParameterName + "FileNames";
-    var add = multipartStreamRequest && x.Type.IsBinary ? @$"
-            var __content{x.Name} = new global::System.Net.Http.StreamContent({x.ParameterName});
+    var flattenedBinary = multipartContentKind != MultipartBinaryContentKind.ByteArray &&
+                          IsMultipartBinaryParameter(x);
+    var singleContentExpression = multipartContentKind switch
+    {
+        MultipartBinaryContentKind.Stream =>
+            $"new global::System.Net.Http.StreamContent({x.ParameterName})",
+        MultipartBinaryContentKind.Memory => x.Type.CSharpTypeNullability
+            ? $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent({x.ParameterName} ?? global::System.ReadOnlyMemory<byte>.Empty)"
+            : $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent({x.ParameterName})",
+        MultipartBinaryContentKind.Sequence => x.Type.CSharpTypeNullability
+            ? $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlySequenceContent({x.ParameterName} ?? global::System.Buffers.ReadOnlySequence<byte>.Empty)"
+            : $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlySequenceContent({x.ParameterName})",
+        _ => $"new global::System.Net.Http.ByteArrayContent(request.{x.Name} ?? global::System.Array.Empty<byte>())",
+    };
+    var arrayContentExpression = multipartContentKind switch
+    {
+        MultipartBinaryContentKind.Stream =>
+            $"new global::System.Net.Http.StreamContent({x.ParameterName}[__i{x.Name}])",
+        MultipartBinaryContentKind.Memory =>
+            $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent({x.ParameterName}[__i{x.Name}])",
+        MultipartBinaryContentKind.Sequence =>
+            $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlySequenceContent({x.ParameterName}[__i{x.Name}])",
+        _ => $"new global::System.Net.Http.ByteArrayContent(request.{x.Name}[__i{x.Name}])",
+    };
+    var add = x.Type.IsBinary ? @$"
+            var __content{x.Name} = {singleContentExpression};
 {GenerateMultipartBinaryContentTypeAssignment($"__content{x.Name}", $"request.{filenamePropName}")}
             __httpRequestContent.Add(
                 content: __content{x.Name},
@@ -4060,18 +4591,7 @@ namespace {endPoint.Settings.Namespace}
             {{
                 __content{x.Name}.Headers.ContentDisposition.FileNameStar = null;
             }}
-" : x.Type.IsBinary ? @$"
-            var __content{x.Name} = new global::System.Net.Http.ByteArrayContent(request.{x.Name} ?? global::System.Array.Empty<byte>());
-{GenerateMultipartBinaryContentTypeAssignment($"__content{x.Name}", $"request.{filenamePropName}")}
-            __httpRequestContent.Add(
-                content: __content{x.Name},
-                name: ""\""{x.Id}\"""",
-                fileName: request.{filenamePropName} != null ? $""\""{{request.{filenamePropName}}}\"""" : string.Empty);
-            if (__content{x.Name}.Headers.ContentDisposition != null)
-            {{
-                __content{x.Name}.Headers.ContentDisposition.FileNameStar = null;
-            }}
-" : multipartStreamRequest && isBinaryArray ? @$"
+" : flattenedBinary && isBinaryArray ? @$"
             for (var __i{x.Name} = 0; __i{x.Name} < {x.ParameterName}.Count; __i{x.Name}++)
             {{
                 var __fileName{x.Name} = {arrayFileNameParameterName} != null &&
@@ -4079,7 +4599,7 @@ namespace {endPoint.Settings.Namespace}
                     {arrayFileNameParameterName}[__i{x.Name}] != null
                     ? {arrayFileNameParameterName}[__i{x.Name}]
                     : $""file{{__i{x.Name}}}.bin"";
-                var __content{x.Name} = new global::System.Net.Http.StreamContent({x.ParameterName}[__i{x.Name}]);
+                var __content{x.Name} = {arrayContentExpression};
 {GenerateMultipartBinaryContentTypeAssignment($"__content{x.Name}", $"__fileName{x.Name}")}
                 __httpRequestContent.Add(
                     content: __content{x.Name},
@@ -4114,12 +4634,17 @@ namespace {endPoint.Settings.Namespace}
         return add;
     }
 
-    var optionalValueExpression = multipartStreamRequest && IsMultipartBinaryParameter(x)
+    var optionalValueExpression = flattenedBinary
         ? x.ParameterName
         : x.Location != null ? x.ParameterName : "request." + x.Name;
+    var optionalCondition = flattenedBinary &&
+                            multipartContentKind is MultipartBinaryContentKind.Memory or MultipartBinaryContentKind.Sequence &&
+                            x.Type.IsBinary
+        ? $"{optionalValueExpression} is not null"
+        : $"{optionalValueExpression} != {x.ParameterDefaultValue}";
 
     return $@"
-            if ({optionalValueExpression} != {x.ParameterDefaultValue})
+            if ({optionalCondition})
             {{
 {add.AddIndent(1)}
             }}";
@@ -4135,12 +4660,40 @@ namespace {endPoint.Settings.Namespace}
             // A fresh content instance per attempt (this code runs inside
             // the generated __CreateHttpRequest), so retries resend the
             // same caller-owned memory without copying it.
-            var contentExpression = readOnlyMemoryRequest
-                ? $"new global::{endPoint.GlobalSettings.Namespace}.AutoSDKReadOnlyMemoryContent(request)"
+            var contentExpression = memoryKind == MemoryRequestKind.Raw
+                ? $"new global::{endPoint.Settings.Namespace}.AutoSDKReadOnlyMemoryContent(request)"
                 : "new global::System.Net.Http.ByteArrayContent(request)";
             return NormalizedString.Create(indentationLevel, $@"
             var __httpRequestContent = {contentExpression};
             __httpRequestContent.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(""{EscapeCSharpStringLiteral(endPoint.RequestMediaType.NormalizeMimeType())}"");
+            __httpRequest.Content = __httpRequestContent;
+ ");
+        }
+
+        if (memoryKind == MemoryRequestKind.Base64Json)
+        {
+            // A fresh content instance per attempt over the same borrowed
+            // memory and the same serialized prefix/suffix, so retries
+            // resend the identical body without duplicating it. A null
+            // payload sends the model serialization as-is.
+            var leaf = GetBase64RequestLeafParameter(endPoint)!.Value;
+            var payloadExpression = leaf.Type.CSharpTypeNullability
+                ? $"{leaf.ParameterName}!.Value"
+                : leaf.ParameterName;
+            return NormalizedString.Create(indentationLevel, $@"
+            var __httpRequestContent = __base64JsonBody is not null
+                ? (global::System.Net.Http.HttpContent)new global::System.Net.Http.StringContent(
+                    content: __base64JsonBody,
+                    encoding: global::System.Text.Encoding.UTF8,
+                    mediaType: ""{endPoint.RequestMediaType}"")
+                : new global::{endPoint.Settings.Namespace}.AutoSDKBase64JsonContent(
+                    {payloadExpression},
+                    __base64JsonPrefix!,
+                    __base64JsonSuffix!);
+            if (__base64JsonBody is null)
+            {{
+                __httpRequestContent.Headers.ContentType = new global::System.Net.Http.Headers.MediaTypeHeaderValue(""{endPoint.RequestMediaType}"");
+            }}
             __httpRequest.Content = __httpRequestContent;
  ");
         }

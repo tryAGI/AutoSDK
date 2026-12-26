@@ -73,6 +73,22 @@ public record struct EndPoint(
     /// </summary>
     public EquatableArray<string> Base64ResponsePath { get; set; }
 
+    /// <summary>
+    /// Whether the JSON request body declares exactly one base64
+    /// (<c>format: byte</c>) payload as a direct, required property of the
+    /// request model, so an overload can take that payload as caller-owned
+    /// <c>ReadOnlyMemory&lt;byte&gt;</c> and splice it into the serialized
+    /// body without materializing a payload array or the whole base64
+    /// string. See <see cref="Base64RequestPropertyId"/>.
+    /// </summary>
+    public bool HasBase64RequestPayload { get; set; }
+
+    /// <summary>
+    /// The schema property name of the declared base64 request payload.
+    /// Meaningful only when <see cref="HasBase64RequestPayload"/> is true.
+    /// </summary>
+    public string Base64RequestPropertyId { get; set; } = string.Empty;
+
     public bool HasHeterogeneousSuccessResponses => !SuccessResponses.IsEmpty;
 
     public string JsonSerializerContextOverride { get; set; } = string.Empty;

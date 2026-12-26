@@ -301,6 +301,32 @@ public static class CSharpEndPointFactory
             ? Base64ResponsePathDetector.TryDetect(successMediaType.Schema)
             : null;
 
+        // The same detector discipline on the request side, narrowed to a
+        // direct required property of the request model: that is the one
+        // shape whose payload can be taken as borrowed memory and spliced
+        // into the serialized body. A nested, array, map, or optional
+        // payload, and every shape the detector rejects (two or more
+        // leaves, a real union, a discriminator, a cycle), declares
+        // nothing and keeps only the model/flattened byte[] surfaces.
+        var base64RequestPath = requestMediaType.IsJsonMimeType() &&
+                                !requestMediaType.IsSequentialJsonMimeType() &&
+                                requestRepresentation.MediaTypeData?.Schema is not null
+            ? Base64ResponsePathDetector.TryDetect(requestRepresentation.MediaTypeData.Schema)
+            : null;
+        var base64RequestPropertyId = base64RequestPath is { Length: 1 } &&
+                                      base64RequestPath[0] is { } requestLeafId &&
+                                      parameters.Any(parameter =>
+                                          parameter.Location is null &&
+                                          parameter.Id == requestLeafId &&
+                                          parameter.IsRequired &&
+                                          !parameter.HasSchemaDefault &&
+                                          !parameter.IsDeprecated &&
+                                          !parameter.IsMultiPartFormDataFilename &&
+                                          parameter.Type.IsBase64 &&
+                                          parameter.Type.CSharpTypeWithoutNullability == "byte[]")
+            ? base64RequestPath[0]
+            : null;
+
         var endPoint = new EndPoint(
             Id: endPointId,
             ClassName: className,
@@ -386,6 +412,15 @@ public static class CSharpEndPointFactory
                 Base64ResponsePath = base64ResponsePath
                     .Select(static segment => segment is null ? "A" : "P" + segment)
                     .ToImmutableArray(),
+            };
+        }
+
+        if (base64RequestPropertyId is not null)
+        {
+            endPoint = endPoint with
+            {
+                HasBase64RequestPayload = true,
+                Base64RequestPropertyId = base64RequestPropertyId,
             };
         }
 

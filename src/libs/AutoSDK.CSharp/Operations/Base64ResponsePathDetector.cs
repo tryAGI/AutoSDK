@@ -4,10 +4,13 @@ using Microsoft.OpenApi;
 namespace AutoSDK.Generation;
 
 /// <summary>
-/// Detects the one base64 payload a JSON success response declares, so the
-/// generator can emit a sink variant that decodes it incrementally into a
-/// caller-provided <c>IBufferWriter&lt;byte&gt;</c> instead of materializing
-/// the response model (and its payload <c>byte[]</c>).
+/// Detects the one base64 payload a JSON body declares. For a success
+/// response the generator emits a sink variant that decodes it
+/// incrementally into a caller-provided <c>IBufferWriter&lt;byte&gt;</c>
+/// instead of materializing the response model (and its payload
+/// <c>byte[]</c>); for a request body the same detection gates the
+/// <c>ReadOnlyMemory&lt;byte&gt;</c> upload overload, which additionally
+/// requires the leaf to be a direct, required, non-nullable property.
 /// </summary>
 /// <remarks>
 /// Coverage is deliberately limited to shapes whose payload location is

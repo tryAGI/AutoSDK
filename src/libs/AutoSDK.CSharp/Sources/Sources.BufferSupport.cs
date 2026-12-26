@@ -7,13 +7,16 @@ public static partial class Sources
 {
     /// <summary>
     /// Whether any endpoint needs the shared buffer support types: a
-    /// base64-in-JSON sink variant or a <c>ReadOnlyMemory&lt;byte&gt;</c>
-    /// upload overload.
+    /// base64-in-JSON sink variant, a <c>ReadOnlyMemory&lt;byte&gt;</c>
+    /// upload overload, a base64-in-JSON memory upload overload, or a
+    /// multipart memory/sequence upload overload.
     /// </summary>
     public static bool ShouldGenerateBufferSupport(EndPoint endPoint)
     {
         return ShouldGenerateBase64SinkMethod(endPoint) ||
-               ShouldGenerateReadOnlyMemoryRequestMethod(endPoint);
+               ShouldGenerateReadOnlyMemoryRequestMethod(endPoint) ||
+               ShouldGenerateBase64JsonRequestMethod(endPoint) ||
+               ShouldGenerateMultipartMemoryMethods(endPoint);
     }
 
     public static string GenerateBufferSupport(CSharpSettings settings)
@@ -126,6 +129,324 @@ namespace {{settings.Namespace}}
             }
 
             return new global::System.IO.MemoryStream(_memory.ToArray(), writable: false);
+        }
+    }
+
+    /// <summary>
+    /// An <see cref="global::System.Net.Http.HttpContent"/> over a caller-owned
+    /// <see cref="global::System.Buffers.ReadOnlySequence{T}"/>: each segment is
+    /// written as-is, the length is known up front, and a fresh content
+    /// instance is created for every send attempt, so retries resend the same
+    /// sequence. The caller must keep the sequence valid and unmodified until
+    /// the call completes.
+    /// </summary>
+    {{SharedMemberModifier(settings)}} sealed class AutoSDKReadOnlySequenceContent : global::System.Net.Http.HttpContent
+    {
+        private readonly global::System.Buffers.ReadOnlySequence<byte> _sequence;
+
+        public AutoSDKReadOnlySequenceContent(global::System.Buffers.ReadOnlySequence<byte> sequence)
+        {
+            _sequence = sequence;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = _sequence.Length;
+            return true;
+        }
+
+        protected override async global::System.Threading.Tasks.Task SerializeToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Net.TransportContext? context)
+        {
+            await SerializeSequenceToStreamAsync(stream, global::System.Threading.CancellationToken.None).ConfigureAwait(false);
+        }
+
+#if NET5_0_OR_GREATER
+        protected override async global::System.Threading.Tasks.Task SerializeToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Net.TransportContext? context,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            await SerializeSequenceToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+#endif
+
+        private async global::System.Threading.Tasks.Task SerializeSequenceToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            foreach (var segment in _sequence)
+            {
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+                await stream.WriteAsync(segment, cancellationToken).ConfigureAwait(false);
+#else
+                if (global::System.Runtime.InteropServices.MemoryMarshal.TryGetArray(segment, out var arraySegment) &&
+                    arraySegment.Array is not null)
+                {
+                    await stream.WriteAsync(arraySegment.Array, arraySegment.Offset, arraySegment.Count, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(8192);
+                try
+                {
+                    var remaining = segment;
+                    while (!remaining.IsEmpty)
+                    {
+                        var count = global::System.Math.Min(rented.Length, remaining.Length);
+                        remaining.Span.Slice(0, count).CopyTo(rented);
+                        await stream.WriteAsync(rented, 0, count, cancellationToken).ConfigureAwait(false);
+                        remaining = remaining.Slice(count);
+                    }
+                }
+                finally
+                {
+                    global::System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                }
+#endif
+            }
+        }
+    }
+
+    /// <summary>
+    /// An <see cref="global::System.Net.Http.HttpContent"/> for a JSON request
+    /// body whose single declared base64 (<c>format: byte</c>) payload is
+    /// supplied as caller-owned memory. The rest of the body is serialized by
+    /// the generated method exactly as the model overload serializes it, with
+    /// <see cref="SentinelBytes"/> standing in for the payload; <see cref="Split"/>
+    /// cuts that serialized body into the prefix and suffix around the
+    /// sentinel's base64 form. Serialization then writes the prefix, the
+    /// payload base64-encoded chunk by chunk from the borrowed memory, and
+    /// the suffix, so neither the whole base64 string nor a payload array is
+    /// materialized and the length is known up front. A fresh content
+    /// instance is created for every send attempt, so retries resend the same
+    /// memory. The caller must keep the memory valid and unmodified until
+    /// the call completes; it is never retained or copied.
+    /// </summary>
+    {{SharedMemberModifier(settings)}} sealed class AutoSDKBase64JsonContent : global::System.Net.Http.HttpContent
+    {
+        // The sentinel base64 form deliberately uses only letters and digits,
+        // so no JSON string encoder can escape a character of it and the
+        // serialized body always contains it verbatim.
+        private const string SentinelBase64 = "QXV0b1NESyBiYXNlNjQgcGF5bG9hZCBzZW50aW5lbCAwMTIzNDU2Nzg5";
+
+        private static readonly byte[] s_alphabet =
+            global::System.Text.Encoding.ASCII.GetBytes(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+
+        private readonly global::System.ReadOnlyMemory<byte> _payload;
+        private readonly byte[] _prefix;
+        private readonly byte[] _suffix;
+
+        public AutoSDKBase64JsonContent(
+            global::System.ReadOnlyMemory<byte> payload,
+            byte[] prefix,
+            byte[] suffix)
+        {
+            _payload = payload;
+            _prefix = prefix;
+            _suffix = suffix;
+        }
+
+        /// <summary>
+        /// The placeholder payload the generated method serializes in place of
+        /// the real one so <see cref="Split"/> can locate the payload slot.
+        /// Shared and must not be mutated.
+        /// </summary>
+        public static readonly byte[] SentinelBytes = new byte[]
+        {
+            65, 117, 116, 111, 83, 68, 75, 32, 98, 97, 115, 101, 54, 52, 32, 112,
+            97, 121, 108, 111, 97, 100, 32, 115, 101, 110, 116, 105, 110, 101, 108,
+            32, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+        };
+
+        /// <summary>
+        /// Cuts a body serialized with <see cref="SentinelBytes"/> as the
+        /// payload into the UTF-8 prefix and suffix around the payload slot.
+        /// Throws when the sentinel does not occur exactly once, which means
+        /// the payload property is not serialized as a plain base64 string
+        /// (a custom converter, a should-serialize guard) or another field
+        /// contains the sentinel text; sending a spliced body then would be
+        /// wrong, so the call fails before anything is sent and the model
+        /// overload remains the way to send such a body.
+        /// </summary>
+        public static void Split(string serializedBody, out byte[] prefix, out byte[] suffix)
+        {
+            var index = serializedBody.IndexOf(SentinelBase64, global::System.StringComparison.Ordinal);
+            if (index < 0 ||
+                serializedBody.IndexOf(SentinelBase64, index + 1, global::System.StringComparison.Ordinal) >= 0)
+            {
+                throw new global::System.InvalidOperationException(
+                    "The declared base64 payload is not serialized as a plain base64 string exactly once, " +
+                    "so the memory overload cannot splice it into the JSON body. Use the request model overload.");
+            }
+
+            prefix = global::System.Text.Encoding.UTF8.GetBytes(serializedBody.Substring(0, index));
+            suffix = global::System.Text.Encoding.UTF8.GetBytes(
+                serializedBody.Substring(index + SentinelBase64.Length));
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = _prefix.Length + _suffix.Length + ((_payload.Length + 2L) / 3L) * 4L;
+            return true;
+        }
+
+        protected override async global::System.Threading.Tasks.Task SerializeToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Net.TransportContext? context)
+        {
+            await SerializeBodyToStreamAsync(stream, global::System.Threading.CancellationToken.None).ConfigureAwait(false);
+        }
+
+#if NET5_0_OR_GREATER
+        protected override async global::System.Threading.Tasks.Task SerializeToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Net.TransportContext? context,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            await SerializeBodyToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+#endif
+
+        private async global::System.Threading.Tasks.Task SerializeBodyToStreamAsync(
+            global::System.IO.Stream stream,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            await WriteBytesAsync(stream, _prefix, _prefix.Length, cancellationToken).ConfigureAwait(false);
+
+            if (!_payload.IsEmpty)
+            {
+                var rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
+                try
+                {
+                    var remaining = _payload;
+                    while (!remaining.IsEmpty)
+                    {
+                        // Whole quanta per chunk, except the final chunk, so
+                        // padding is only ever written at the very end.
+                        var count = global::System.Math.Min(remaining.Length, 49_152);
+                        if (count < remaining.Length)
+                        {
+                            count -= count % 3;
+                        }
+
+                        var written = Encode(remaining.Span.Slice(0, count), rented);
+                        await WriteBytesAsync(stream, rented, written, cancellationToken).ConfigureAwait(false);
+                        remaining = remaining.Slice(count);
+                    }
+                }
+                finally
+                {
+                    global::System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+
+            await WriteBytesAsync(stream, _suffix, _suffix.Length, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static int Encode(global::System.ReadOnlySpan<byte> input, byte[] output)
+        {
+            var alphabet = s_alphabet;
+            var written = 0;
+            var index = 0;
+            while (index + 3 <= input.Length)
+            {
+                var value = (input[index] << 16) | (input[index + 1] << 8) | input[index + 2];
+                output[written++] = alphabet[(value >> 18) & 0x3F];
+                output[written++] = alphabet[(value >> 12) & 0x3F];
+                output[written++] = alphabet[(value >> 6) & 0x3F];
+                output[written++] = alphabet[value & 0x3F];
+                index += 3;
+            }
+
+            var remaining = input.Length - index;
+            if (remaining == 1)
+            {
+                var value = input[index] << 16;
+                output[written++] = alphabet[(value >> 18) & 0x3F];
+                output[written++] = alphabet[(value >> 12) & 0x3F];
+                output[written++] = (byte)'=';
+                output[written++] = (byte)'=';
+            }
+            else if (remaining == 2)
+            {
+                var value = (input[index] << 16) | (input[index + 1] << 8);
+                output[written++] = alphabet[(value >> 18) & 0x3F];
+                output[written++] = alphabet[(value >> 12) & 0x3F];
+                output[written++] = alphabet[(value >> 6) & 0x3F];
+                output[written++] = (byte)'=';
+            }
+
+            return written;
+        }
+
+        private static async global::System.Threading.Tasks.Task WriteBytesAsync(
+            global::System.IO.Stream stream,
+            byte[] buffer,
+            int count,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            if (count == 0)
+            {
+                return;
+            }
+
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+            await stream.WriteAsync(
+                new global::System.ReadOnlyMemory<byte>(buffer, 0, count),
+                cancellationToken).ConfigureAwait(false);
+#else
+            await stream.WriteAsync(buffer, 0, count, cancellationToken).ConfigureAwait(false);
+#endif
+        }
+    }
+
+    /// <summary>
+    /// Copies a response body stream into a caller-provided
+    /// <see cref="global::System.Buffers.IBufferWriter{T}"/> chunk by chunk,
+    /// without materializing a payload array.
+    /// </summary>
+    {{SharedMemberModifier(settings)}} static class AutoSDKBufferWriterCopy
+    {
+        public static async global::System.Threading.Tasks.Task<long> WriteToAsync(
+            global::System.IO.Stream stream,
+            global::System.Buffers.IBufferWriter<byte> destination,
+            global::System.Threading.CancellationToken cancellationToken)
+        {
+            long written = 0;
+            while (true)
+            {
+                var memory = destination.GetMemory(8192);
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+                var read = await stream.ReadAsync(memory, cancellationToken).ConfigureAwait(false);
+#else
+                var rented = global::System.Buffers.ArrayPool<byte>.Shared.Rent(memory.Length);
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(rented, 0, memory.Length, cancellationToken).ConfigureAwait(false);
+                    if (read > 0)
+                    {
+                        new global::System.ReadOnlySpan<byte>(rented, 0, read).CopyTo(memory.Span);
+                    }
+                }
+                finally
+                {
+                    global::System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                }
+#endif
+                if (read == 0)
+                {
+                    break;
+                }
+
+                destination.Advance(read);
+                written += read;
+            }
+
+            return written;
         }
     }
 

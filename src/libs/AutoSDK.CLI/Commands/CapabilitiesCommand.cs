@@ -46,6 +46,12 @@ internal sealed class CapabilitiesCommand : Command
             "An operation whose JSON success response declares exactly one format:byte payload also gets a WriteToAsync variant that decodes that payload incrementally into a caller-provided IBufferWriter<byte>, without materializing the response model or a payload array."),
         ("behavior:readonly-memory-upload",
             "An operation with a raw binary request body also gets a ReadOnlyMemory<byte> overload that sends caller-owned memory without copying it into an array, resent as-is on retries."),
+        ("behavior:base64-json-memory-upload",
+            "An operation whose JSON request body declares exactly one required format:byte property also gets an overload taking that payload as ReadOnlyMemory<byte>, spliced into the serialized body base64-encoded chunk by chunk without materializing a payload array or the whole base64 string, resent as-is on retries."),
+        ("behavior:multipart-memory-upload",
+            "An operation with a multipart/form-data binary part also gets ReadOnlyMemory<byte> and ReadOnlySequence<byte> overloads that send caller-owned memory as the part without copying it into an array, resent as-is on retries."),
+        ("behavior:memory-upload-write-to",
+            "An operation with both a memory upload input (raw, base64-in-JSON, or multipart) and a WriteToAsync response sink also gets the combined variant: memory input plus an IBufferWriter<byte> destination."),
         ("behavior:call-scoped-auth",
             "An operation marked x-call-scoped-auth stamps AuthorizationOverride on the outgoing request, so a consumer DelegatingHandler can tell a call-scoped credential from the account default and leave it alone."),
     ];
