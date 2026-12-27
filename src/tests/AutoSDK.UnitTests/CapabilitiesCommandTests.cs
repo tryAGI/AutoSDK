@@ -37,6 +37,7 @@ public class CapabilitiesCommandTests
         output.Should().Contain("behavior:retry-handler-vendor-defaults");
         output.Should().Contain("behavior:idempotency-without-vendor-extension");
         output.Should().Contain("behavior:polymorphic-array-auto-detection");
+        output.Should().Contain("behavior:headers-first-response");
         output.Should().Contain("behavior:call-scoped-auth");
         output.Should().Contain("behavior:base64-json-sink");
         output.Should().Contain("behavior:readonly-memory-upload");

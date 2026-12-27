@@ -1450,9 +1450,10 @@ namespace {endPoint.Settings.Namespace}
         bool forceResponseHeadersRead = false)
     {
         var hasOAuth2Authorization = endPoint.Authorizations.Any(static x => x.Type is SecuritySchemeType.OAuth2);
-        var completionOption = $"global::System.Net.Http.HttpCompletionOption.{(forceResponseHeadersRead || endPoint.Stream
+        var fallbackCompletionOption = $"global::System.Net.Http.HttpCompletionOption.{(forceResponseHeadersRead || endPoint.Stream
             ? nameof(HttpCompletionOption.ResponseHeadersRead)
             : nameof(HttpCompletionOption.ResponseContentRead))}";
+        var completionOption = $"global::{endPoint.Settings.Namespace}.AutoSDKRequestOptionsSupport.GetCompletionOption(clientOptions: Options, requestOptions: requestOptions, fallbackValue: {fallbackCompletionOption})";
 
         return hasOAuth2Authorization
             ? $@"{OAuth2TypeReference(endPoint.Settings, "AutoSDKOAuth2Helpers")}.SendAsync(
@@ -2436,6 +2437,26 @@ namespace {endPoint.Settings.Namespace}
                             retryDelay: __retryDelay,
                             cancellationToken: __effectiveCancellationToken).ConfigureAwait(false);
                         continue;
+                    }}
+
+                    if (__response != null &&
+                        (requestOptions?.OnResponseHeadersAsync is not null ||
+                         Options.OnResponseHeadersAsync is not null))
+                    {{
+                        try
+                        {{
+                            await global::{endPoint.Settings.Namespace}.AutoSDKRequestOptionsSupport.OnResponseHeadersAsync(
+                                clientOptions: Options,
+                                requestOptions: requestOptions,
+                                response: __response,
+                                cancellationToken: __effectiveCancellationToken).ConfigureAwait(false);
+                        }}
+                        catch
+                        {{
+                            __response.Dispose();
+                            __response = null;
+                            throw;
+                        }}
                     }}
 
                     if (__response != null &&

@@ -52,6 +52,8 @@ internal sealed class CapabilitiesCommand : Command
             "An operation with a multipart/form-data binary part also gets ReadOnlyMemory<byte> and ReadOnlySequence<byte> overloads that send caller-owned memory as the part without copying it into an array, resent as-is on retries."),
         ("behavior:memory-upload-write-to",
             "An operation with both a memory upload input (raw, base64-in-JSON, or multipart) and a WriteToAsync response sink also gets the combined variant: memory input plus an IBufferWriter<byte> destination."),
+        ("behavior:headers-first-response",
+            "AutoSDKClientOptions and AutoSDKRequestOptions carry CompletionOption and OnResponseHeadersAsync: with ResponseHeadersRead the callback runs for every attempt as soon as response headers arrive, before the body is read, retry status is checked, or an error status throws, so a long-lived body cannot hide early response headers."),
         ("behavior:call-scoped-auth",
             "An operation marked x-call-scoped-auth stamps AuthorizationOverride on the outgoing request, so a consumer DelegatingHandler can tell a call-scoped credential from the account default and leave it alone."),
     ];

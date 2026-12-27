@@ -67,6 +67,10 @@ public class RequestOptionsGenerationTests
         supportSource.Should().Contain("public double BackoffMultiplier { get; set; } = 2D;");
         supportSource.Should().Contain("public double JitterRatio { get; set; } = 0.2D;");
         supportSource.Should().Contain("public bool UseRetryAfterHeader { get; set; } = true;");
+        supportSource.Should().Contain("public global::System.Net.Http.HttpCompletionOption? CompletionOption { get; set; }");
+        supportSource.Should().Contain("public global::System.Func<global::System.Net.Http.HttpResponseMessage, global::System.Threading.CancellationToken, global::System.Threading.Tasks.Task>? OnResponseHeadersAsync { get; set; }");
+        supportSource.Should().Contain("static global::System.Net.Http.HttpCompletionOption GetCompletionOption(");
+        supportSource.Should().Contain("static async global::System.Threading.Tasks.Task OnResponseHeadersAsync(");
         supportSource.Should().Contain("public interface IAutoSDKHook");
         supportSource.Should().Contain("public sealed class AutoSDKHookContext");
         supportSource.Should().Contain("public global::System.Net.Http.HttpRequestMessage? Request { get; set; }");
@@ -127,6 +131,8 @@ public class RequestOptionsGenerationTests
         methodSource.Should().Contain("AutoSDKRequestOptionsSupport.ShouldRetryStatusCode(__response.StatusCode)");
         methodSource.Should().Contain("AutoSDKRequestOptionsSupport.DelayBeforeRetryAsync(");
         methodSource.Should().Contain("retryDelay: __retryDelay");
+        methodSource.Should().Contain("AutoSDKRequestOptionsSupport.GetCompletionOption(clientOptions: Options, requestOptions: requestOptions, fallbackValue: global::System.Net.Http.HttpCompletionOption.ResponseContentRead)");
+        methodSource.Should().Contain("AutoSDKRequestOptionsSupport.OnResponseHeadersAsync(");
         methodSource.Should().Contain("AutoSDKRequestOptionsSupport.OnBeforeRequestAsync(");
         methodSource.Should().Contain("AutoSDKRequestOptionsSupport.OnAfterSuccessAsync(");
         methodSource.Should().Contain("AutoSDKRequestOptionsSupport.OnAfterErrorAsync(");
